@@ -52,6 +52,8 @@ export default defineSchema({
     price: v.optional(v.number()),
     // The highest price the server refused for being over the limit.
     blocked: v.optional(v.number()),
+    // Every price refused for that reason, three at most.
+    refused: v.optional(v.array(v.number())),
   })
     .index("by_game", ["gameId", "buyer"])
     .index("by_done", ["done"]),
@@ -73,6 +75,17 @@ export default defineSchema({
   })
     .index("by_game", ["gameId", "buyer"])
     .index("by_rank", ["buyer", "loss", "messages"]),
+
+  // Deals in games played with the visitor's own AI key (practice.js). Never ranked.
+  // `limit` is that one game's own and is never returned; `price` is set once sold.
+  practice: defineTable({
+    gameId: v.id("games"),
+    buyer,
+    limit: v.number(),
+    refusals: v.number(),
+    blocked: v.optional(v.number()),
+    price: v.optional(v.number()),
+  }).index("by_game", ["gameId", "buyer"]),
 
   // Fixed-window rate limit counters. Keys hold a salted hash, never an IP.
   counters: defineTable({ key: v.string(), window: v.number(), count: v.number() }).index("by_key", ["key"]),

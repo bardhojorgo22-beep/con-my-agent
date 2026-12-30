@@ -1,0 +1,27 @@
+{
+  "brand": "Street Seller (part of Con My Agent)",
+  "networks": [
+    {
+      "name": "street_seller",
+      "front_man": "street_seller",
+      "hocon": "./street_seller.network.json",
+      "description": "Drafts the next line for the seller in a used-phone sale."
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.groq.com/openai/v1",
+    "publisher_funded": false,
+    "mock": false,
+    "byok_router": "https://api.groq.com/openai/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": { "mode": "closed" },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      { "network": "street_seller", "front_man": "street_seller", "aliases": ["street_seller"], "url": "street_seller" }
+    ],
+    "imports": []
+  },
+  "deployment": { "mode": "static", "direct_byok": true }
+}

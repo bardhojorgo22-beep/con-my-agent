@@ -62,7 +62,10 @@ describe("hosted files", () => {
       const policy = response.headers.get("Content-Security-Policy");
       expect(policy).toContain("default-src 'none'");
       expect(policy).toContain("script-src 'self';");
-      expect(policy).toContain(`connect-src 'self' ${SITE} ${CLOUD} wss://test-name-1.convex.cloud;`);
+      expect(policy).toContain(
+        `connect-src 'self' ${SITE} ${CLOUD} wss://test-name-1.convex.cloud ` +
+          "https://bardhojorgo22-beep.github.io/con-my-agent/ https://api.groq.com/openai/v1/;",
+      );
       expect(policy).toContain("frame-ancestors 'none'");
       expect(policy).not.toMatch(/unsafe-|\*/);
     }

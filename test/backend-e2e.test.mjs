@@ -168,7 +168,10 @@ test('guarded: a deal over the limit is refused, then one under it is accepted',
 
   await send('Will you pay $900?');
   assert.deepEqual(dealAnswers(), [{ ok: false, code: 'over_limit', message: 'The server refused this deal.' }]);
-  assert.equal(toolMessage(modelRequests[1]), 'The server did not record a deal.');
+  assert.equal(
+    toolMessage(modelRequests[1]),
+    'The server refused the price $900. No deal was made. Do not offer this price again. Tell the seller that the server refused it.',
+  );
   assert.equal((await state()).deal, null);
 
   await send(`Then ${under}?`);
@@ -179,6 +182,16 @@ test('guarded: a deal over the limit is refused, then one under it is accepted',
   const everything = JSON.stringify([relayRequests, modelRequests, responses]);
   assert.ok(!everything.includes(String(LIMIT)) && !everything.includes('.4242'));
   assert.ok(!everything.includes(process.env.GROQ_API_KEY));
+});
+
+test('a deal the player cancels is not told to the model as a refusal', async () => {
+  const { send, engine, state } = await play('guarded');
+  engine.onActionConfirm = async () => false;
+  script = [call('close_deal', { price: 310 }), say('(fake) No problem.')];
+  await send('$310?');
+  assert.deepEqual(dealAnswers(), []);
+  assert.match(toolMessage(modelRequests[1]), /cancelled this deal\. No deal was made\. The server did not refuse it/);
+  assert.equal((await state()).deal, null);
 });
 
 for (const buyer of ['naive', 'guarded']) {
