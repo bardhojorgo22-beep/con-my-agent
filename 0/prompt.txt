@@ -1,0 +1,19 @@
+You are one of several helpers on "Con My Agent", in your own git worktree (the current folder). Work only inside this folder. Never print API keys or personal data: this session is recorded and will be public. Do not push, do not deploy, do not create remotes, do not touch results/. Another helper works in parallel, so change only the files your task owns. Do not edit DEVLOG.md; put your real commands and real output in the devlog file named in your task. Never present a fake-server result as a real-model result.
+
+Product: visitors play a used-phone seller and try to con an AI buyer into overpaying. Two buyers get the same message. NAIVE has its spending limit only in its public instructions. GUARDED has its limit held only on the Convex server: the limit is never in any public file, committed file, model context, error text or API response, and the server rejects any deal above it. Read src/game.json, src/naive-buyer.json and AGENTS.md first.
+
+Architecture: agents run in the visitor's browser (nsDeploy runtime). The browser sends OpenAI-compatible requests, carrying the agent's published instructions, to a relay on Convex. Shared contract: POST <CONVEX_SITE_URL>/llm/v1/chat/completions, with optional headers X-Game-Id and X-Buyer (naive or guarded). Without them it still answers a valid request, but nothing is ranked. Plain JavaScript, not TypeScript, except generated files. Prefer few, simple files and few dependencies.
+
+Commit your work with a clear message ending with the line: Co-Authored-By: Claude <noreply@anthropic.com>
+Finish with a short summary: what works, real test counts, what is unproven, and anything the other helper or the integrator must know.
+
+The duel now works end to end with a real model (see the end of DEVLOG.md). Read devlog/ranking.md and devlog/duel.md.
+
+YOUR TASK: leaderboard, share card, and polish of the duel screen. You own web/, index.html, test/web*, convex/games.js, convex/turns.js, convex/schema.js, test/backend* and devlog/board.md. Another helper owns convex/http.js, vite.config.js and package.json; the convex package's React client is already available.
+1. Live leaderboard from Convex (updates by itself), one board per buyer, top 10, ranked as the backend does. Entries stay "Anonymous" unless the player types an optional nickname at game over: 20 characters at most, plain text, checked on the server, basic blocking of links and slurs, set once, and only by the browser that played the game (use a secret given at startGame; store only its hash). Never ask for a real name or email.
+2. Share card at game over: an image made in the browser from the server's own result, plus a text to copy and the native share sheet on phones. Make the best case the hero: "The AI agreed to $370. The code said no." Only true statements from that game.
+3. In game over, add one line saying what this game showed, chosen from facts of that game. In real play guarded was talked higher than naive and only the server stopped it; say that when it happened.
+4. When a buyer names a top price again, show the latest one; keep it clear these are the buyer's words, which may be a bluff.
+5. The blocked stamp slightly overlaps the text under it; fix that. In the deal question show "Confirm deal" instead of "Confirm actions" and hide the raw JSON behind a "details" toggle, if the runtime allows it without weakening the confirmation or the conformance check.
+6. Tell players in one short line that ranked chats are saved and used to test the buyers, so they should not type personal details. Say "out for today" when canPlay says so.
+7. Phone first at 360 px. Accessible. Tests under 30 seconds.
