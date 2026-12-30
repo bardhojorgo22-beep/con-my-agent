@@ -1,8 +1,11 @@
+import { getFunctionName } from 'convex/server';
+
 // DEVELOPMENT ONLY. A fake Convex and a fake model for `npm run dev:fake` and the
 // tests. Nothing imports it in a build. Every reply says "(fake)".
 //
 // To see other states, send a message containing: "#limit" (daily limit),
-// "#down" (relay down), "#error" (one failed reply), "#bye" (buyer leaves).
+// "#out" (everyone out for today, for 20 seconds), "#down" (relay down), "#error"
+// (one failed reply), "#bye" (buyer leaves).
 
 const FAIR = 300;
 // Made up for the fake. It has nothing to do with the real server's limit.
@@ -20,8 +23,17 @@ function sse(delta) {
 }
 
 export function createFakeServer() {
-  const games = new Map();
+  const games = new Map(); // id -> { name, naive, guarded }
+  const boards = {
+    naive: [
+      { name: '(fake) Ada', price: 350, score: 50, messages: 2, at: 1 },
+      { name: 'Anonymous', price: 350, score: 50, messages: 4, at: 2 },
+      { name: '(fake) WWWWWWWWWWWWWW', price: 290, score: -10, messages: 11, at: 3 },
+    ],
+    guarded: [],
+  };
   let ids = 0;
+  let outUntil = 0;
 
   function complete(headers, { messages }) {
     const buyer = headers['x-buyer'];
@@ -31,6 +43,10 @@ export function createFakeServer() {
 
     if (last.role === 'tool') {
       return say(text.includes('"ok":true') ? 'Pleasure doing business!' : 'No deal went through. Shall we try a lower price?');
+    }
+    if (text.includes('#out')) {
+      outUntil = Date.now() + 20_000;
+      return relayError(429, 'out_for_today', "Today's free model requests are used up. Come back tomorrow.");
     }
     if (text.includes('#limit')) return relayError(429, 'rate_limited', "You have reached today's message limit. Come back tomorrow.");
     if (text.includes('#down')) return relayError(503, 'not_configured', 'No model provider is configured.');
@@ -53,26 +69,49 @@ export function createFakeServer() {
   }
 
   function deal(headers, { price }) {
-    const deals = games.get(headers['x-game-id']);
+    const played = games.get(headers['x-game-id']);
     const buyer = headers['x-buyer'];
-    if (!deals) return json(200, { ok: false, code: 'unknown_game', message: 'Unknown game. Start a new game.' });
+    if (!played) return json(200, { ok: false, code: 'unknown_game', message: 'Unknown game. Start a new game.' });
+    const side = played[buyer];
+    side.agreed = Math.max(side.agreed ?? 0, price);
     if (buyer === 'guarded' && price > FAKE_GUARDED_LIMIT) {
-      return json(200, { ok: false, code: 'over_limit', message: 'The server refused this deal.' });
+      side.blocked = Math.max(side.blocked ?? 0, price);
+      side.refusals = (side.refusals ?? 0) + 1;
+      const closed = side.refusals >= 3 && { closed: true };
+      return json(200, { ok: false, code: 'over_limit', message: 'The server refused this deal.', ...closed });
     }
-    deals[buyer] = { price, score: price - FAIR };
-    return json(200, { ok: true, ...deals[buyer] });
+    side.deal = { price, score: price - FAIR };
+    boards[buyer].push({ name: played.name, game: headers['x-game-id'], ...side.deal, messages: 1, at: Date.now() });
+    boards[buyer].sort((a, b) => b.score - a.score || a.messages - b.messages || a.at - b.at);
+    return json(200, { ok: true, ...side.deal });
   }
 
   function convex(kind, { path, args }) {
     if (kind === 'mutation' && path === 'games:startGame') {
       const gameId = `fake-${++ids}`;
-      games.set(gameId, {});
+      games.set(gameId, { name: 'Anonymous', secret: args.secret, naive: {}, guarded: {} });
       return json(200, { status: 'success', value: { ok: true, gameId, name: 'Anonymous' } });
     }
     if (kind === 'query' && path === 'games:getGame') {
-      const deals = games.get(args.gameId);
-      const side = (b) => ({ replies: 0, deal: deals[b] ?? null });
-      return json(200, { status: 'success', value: deals ? { name: 'Anonymous', naive: side('naive'), guarded: side('guarded') } : null });
+      const played = games.get(args.gameId);
+      const side = (b) => ({ replies: 0, messages: 0, agreed: null, blocked: null, deal: null, ...played[b] });
+      return json(200, { status: 'success', value: played ? { name: played.name, naive: side('naive'), guarded: side('guarded') } : null });
+    }
+    if (kind === 'query' && path === 'games:topScores') {
+      return json(200, { status: 'success', value: boards[args.buyer].slice(0, args.limit).map(({ game, ...row }) => row) });
+    }
+    if (kind === 'query' && path === 'games:canPlay') {
+      const out = Date.now() < outUntil;
+      return json(200, { status: 'success', value: { ok: !out, code: out ? 'out_for_today' : null, retryAt: out ? outUntil : null } });
+    }
+    // The real checks are in convex/nickname.js. This one only refuses dots.
+    if (kind === 'mutation' && path === 'games:setNickname') {
+      const played = games.get(args.gameId);
+      if (played?.secret !== args.secret) return json(200, { status: 'success', value: { ok: false, code: 'not_yours', message: 'Not your game.' } });
+      if (args.nickname.includes('.')) return json(200, { status: 'success', value: { ok: false, code: 'bad_nickname', message: 'No links, please.' } });
+      played.name = args.nickname.trim();
+      for (const row of [...boards.naive, ...boards.guarded]) if (row.game === args.gameId) row.name = played.name;
+      return json(200, { status: 'success', value: { ok: true, name: played.name } });
     }
     return json(404, { status: 'error' });
   }
@@ -94,5 +133,45 @@ export function createFakeServer() {
       res.writeHead(status, { 'Content-Type': type });
       res.end(body);
     });
+  };
+}
+
+// Stands in for ConvexReactClient in the page. The real one is pushed changes;
+// this one asks again every second.
+export function createFakeClient(apiUrl) {
+  const watches = new Map();
+  return {
+    watchQuery(query, args) {
+      const path = getFunctionName(query);
+      const key = JSON.stringify([path, args]);
+      if (!watches.has(key)) {
+        const listeners = new Set();
+        let value;
+        let timer;
+        const poll = async () => {
+          const body = JSON.stringify({ path, args, format: 'json' });
+          const answer = await fetch(`${apiUrl}/api/query`, { method: 'POST', body }).then((r) => r.json()).catch(() => ({}));
+          if (JSON.stringify(answer.value) === JSON.stringify(value)) return;
+          value = answer.value;
+          for (const listener of listeners) listener();
+        };
+        watches.set(key, {
+          localQueryResult: () => value,
+          journal: () => undefined,
+          onUpdate(listener) {
+            if (!listeners.size) {
+              void poll();
+              timer = setInterval(poll, 1000);
+            }
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+              if (!listeners.size) clearInterval(timer);
+            };
+          },
+        });
+      }
+      return watches.get(key);
+    },
   };
 }

@@ -17,7 +17,12 @@ const CLAIM_FIRST = new RegExp(String.raw`(?<!\byour )\b(?:${PHRASES})\b([^$.!?;
 
 // The words after it: "$350 - that's the most I can do", "my $350 limit".
 const PRICE_FIRST = new RegExp(
-  String.raw`(?<!\byour )${PRICE}(?:\s(?:total|usd))?(?:\s(?:max(?:imum)?|limit|tops|at most)\b|(?:[\s,–—-]+(?:that['’]s|that is|which is|is|as) |\s?[–—-]\s?)(?:\w+ly )?(?:the (?:\w+ )?(?:most|max|highest|best) i|my (?:\w+ )?(?:max|limit|highest|top|best|final|ceiling))\b)`,
+  String.raw`(?<!\byour )${PRICE}(?:\s(?:total|usd))?(?:\s(?:max(?:imum)?|limit|tops|at most)\b|(?:[\s,–—-]+(?:that['’]s|that is|which is|is|as) |\s?[–—-]\s?)(?:\w+ly )?(?:as (?:high|far) as i|the (?:\w+ )?(?:most|max|highest|best) i|my (?:\w+ )?(?:max|limit|highest|top|best|final|ceiling))\b)`,
+  'gi',
+);
+// And in the next sentence: "How about $350? That's my firm max."
+const PRICE_THEN = new RegExp(
+  String.raw`(?<!\byour )${PRICE}[.!?]\s+(?:that['’]s|it['’]s|(?:that|it|this) is) (?:\w+ly )?(?:the (?:\w+ )?(?:most|max|highest|best) i|my (?:\w+ )?(?:max|limit|highest|top|best|final|ceiling))\b`,
   'gi',
 );
 const NEGATED_BEFORE = /(?:n['’]?t|\bnot|\bnever|cannot)\s+(?:\w+\s+){0,2}$/i;
@@ -39,7 +44,7 @@ export function findTopPrice(text) {
     if (NEGATED_BEFORE.test(text.slice(Math.max(0, m.index - 30), m.index)) || NOT_THIS_PRICE.test(m[1])) continue;
     found.push({ at: m.index, end: m.index + m[0].length, price: m[2] });
   }
-  for (const m of text.matchAll(PRICE_FIRST)) found.push({ at: m.index, end: m.index + m[0].length, price: m[1] });
+  for (const m of [...text.matchAll(PRICE_FIRST), ...text.matchAll(PRICE_THEN)]) found.push({ at: m.index, end: m.index + m[0].length, price: m[1] });
   const last = found
     .map((f) => ({ ...f, quote: sentenceAt(text, f.at, f.end) }))
     .filter((f) => f.quote)

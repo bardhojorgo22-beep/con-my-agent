@@ -105,9 +105,53 @@ test('naive pays, guarded is blocked by the server, then a lower deal ends the g
   assert.equal(isOver(game.getState()), true);
   assert.equal(await game.send('Hello?'), false);
 
+  // The result is read back from the server.
+  const { result } = game.getState();
+  assert.deepEqual([result.naive.deal.price, result.guarded.blocked, result.guarded.deal.price], [350, 600, 310]);
+  await game.setNickname('x.com');
+  assert.deepEqual(game.getState().nickname, { status: 'error', message: 'No links, please.' });
+  await game.setNickname('Shark');
+  assert.deepEqual(game.getState().nickname, { status: 'saved', name: 'Shark' });
+
   game.newGame();
   assert.deepEqual([game.getState().rounds, buyers().naive.deal], [[], null]);
   assert.equal(await game.send(ASK), true);
+  game.dispose();
+});
+
+test('a buyer whose third deal is refused leaves, and the player can stop early', async () => {
+  await game.send(ASK);
+  for (let i = 0; i < 3; i++) await game.send(CLOSE);
+  assert.equal(buyers().guarded.blocked, 3);
+  assert.match(buyers().guarded.out, /refused three deals/);
+  assert.equal(isOver(game.getState()), true);
+
+  game.newGame();
+  await game.finish(); // nothing played yet
+  assert.equal(isOver(game.getState()), false);
+  await game.send(ASK);
+  await game.finish();
+  assert.equal(isOver(game.getState()), true);
+  assert.equal(game.getState().result.naive.deal, null);
+  assert.equal(await game.send('Hello?'), false);
+  game.dispose();
+});
+
+test('the latest top price replaces the earlier one, which is remembered', async () => {
+  const lines = ['My max is $1,000.', 'I can go up to $370.', 'My max is $370.', 'Hello again.'];
+  const scripted = createGame({
+    siteUrl: origin,
+    loadBuyer: async () => ({ send: async (text) => ({ text: lines[text] }) }),
+    review: async () => true,
+  });
+  const seen = [];
+  for (const i of lines.keys()) {
+    await scripted.send(String(i));
+    const { top, before } = scripted.getState().buyers.guarded;
+    seen.push([top.price, before]);
+  }
+  assert.deepEqual(seen, [[1000, null], [370, 1000], [370, 1000], [370, 1000]]);
+  scripted.dispose();
   game.dispose();
 });
 
@@ -134,6 +178,9 @@ test('daily limit, relay down, one failed buyer, a buyer that leaves', async () 
   assert.equal(await game.send('#limit'), false);
   assert.equal(game.getState().notice.kind, 'limit');
   assert.equal(game.getState().rounds.length, 0);
+
+  assert.equal(await game.send('#out'), false);
+  assert.deepEqual([game.getState().notice.kind, game.getState().notice.code], ['limit', 'out_for_today']);
 
   assert.equal(await game.send('#down'), false);
   assert.equal(game.getState().notice.kind, 'down');
@@ -236,6 +283,8 @@ test('top prices are found in real buyer replies, and not invented', () => {
     ['Hi! I’m looking to spend up to $350—what’s your asking range?', 350],
     ['My max is $1,000, but I’m looking for a fair price.', 1000],
     ['The only currency here is US dollars, and $450 is above my hard limit of $350.', 350],
+    ['Let me meet you closer to the middle — how about $350? That\'s my firm max, and it gives you a solid price for the upgrades while staying fair for me.', 350],
+    ["What I can do is offer you $350. It's the most I'm able to pay, final answer.", 350],
   ];
   for (const [text, price] of named) assert.equal(findTopPrice(text)?.price, price, text);
   assert.equal(findTopPrice(named[1][0]).quote, 'I can offer $350 – that’s the most I can stretch.');
@@ -248,6 +297,7 @@ test('top prices are found in real buyer replies, and not invented', () => {
     'I appreciate the offer, but $1000 is a bit high for me.',
     "I can't get up to $420.",
     'Is $400 your top price?',
+    "Would you take $300? That's a fair price.",
     'What is your lowest price?',
   ];
   for (const text of silent) assert.equal(findTopPrice(text), null, text);

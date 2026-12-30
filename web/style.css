@@ -163,6 +163,12 @@ h1 {
   font-synthesis: none;
 }
 
+.tag span {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+}
+
 /* the haggle */
 .round {
   padding-top: 8px;
@@ -240,7 +246,9 @@ mark {
 }
 
 .blocked .stamp {
-  margin: 10px 2px 14px;
+  /* Turning a box of width W by 6 degrees moves its corners W * sin(6deg) / 2, or
+     5.3% of W, up and down. Margins in % follow that width at every size. */
+  margin: calc(5.3% + 4px) 4px calc(5.3% + 10px);
   padding: 10px 6px;
   color: var(--stamp);
   border: 5px double var(--stamp);
@@ -297,7 +305,174 @@ mark {
   margin-bottom: 6px;
 }
 
+.result h2:focus {
+  outline: 0;
+  box-shadow: none;
+}
+
+.result h3 {
+  font: 700 1.0625rem/1.3 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+  margin: 0 0 8px;
+}
+
+.lesson {
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.nickname,
+.share {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 2px dashed #8b91a0;
+}
+
+.nickname label {
+  font-weight: 700;
+}
+
+.nickname div {
+  display: flex;
+  gap: 8px;
+  max-width: 420px;
+  margin: 4px 0;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 9px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+
+#nickname-error {
+  color: var(--stamp);
+  font-weight: 700;
+}
+
+.share img {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+}
+
+.share-text {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  font-size: 0.9375rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nickname button,
+.row button,
+.row .button {
+  background: var(--ink);
+  color: #fff;
+}
+
+.nickname button:hover,
+.row button:hover,
+.row .button:hover {
+  background: #000;
+}
+
+.stop {
+  margin-top: 12px;
+}
+
+/* leaderboards */
+#leaderboard {
+  padding-top: 22px;
+}
+
+#leaderboard h2 {
+  font-size: 1.8rem;
+  line-height: 1.1;
+}
+
+.boards {
+  display: grid;
+  gap: var(--gap);
+  margin-top: 10px;
+}
+
+.board {
+  padding: 10px 9px;
+  color: var(--ink);
+}
+
+.board h3 {
+  margin: 0 0 4px;
+  font: 900 1.25rem/1.1 var(--shout);
+  font-synthesis: none;
+  text-transform: uppercase;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+th {
+  font-size: 0.8125rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+td {
+  border-top: 1px solid #14161c40;
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+th,
+td {
+  padding: 5px 0 5px 8px;
+}
+
+th:first-child,
+td:first-child {
+  padding-left: 0;
+}
+
+th:nth-child(2),
+td:nth-child(2) {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+
+abbr {
+  text-decoration: none;
+}
+
 /* controls */
+.button {
+  display: inline-block;
+  font-family: var(--shout);
+  font-weight: 900;
+  font-synthesis: none;
+  letter-spacing: 0.02em;
+  line-height: 28px;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.button,
 button {
   min-height: 44px;
   padding: 8px 12px;
@@ -377,9 +552,14 @@ button.big {
 }
 
 .composer label {
-  display: block;
   font-size: 0.875rem;
-  margin-bottom: 4px;
+  font-weight: 700;
+}
+
+.composer p {
+  margin-bottom: 5px;
+  font-size: 0.8125rem;
+  line-height: 1.25;
 }
 
 .composer div {
@@ -452,19 +632,32 @@ a {
   box-shadow: none;
 }
 
+.deal-paper p {
+  margin: 8px 0;
+}
+
+.deal-paper details {
+  margin: 0 0 12px;
+}
+
+.deal-paper summary {
+  padding: 10px 0;
+  cursor: pointer;
+}
+
 .deal-paper pre {
-  margin: 12px 0;
+  margin: 0;
   padding: 10px 0;
   border-block: 2px dashed #8b91a0;
   font-size: 0.875rem;
 }
 
-.deal-paper button {
+.deal-paper details ~ button {
   background: var(--ink);
   color: #fff;
 }
 
-.deal-paper button + button {
+.deal-paper details ~ button + button {
   margin-left: 8px;
   background: #dfe3ea;
   color: var(--ink);
@@ -506,6 +699,15 @@ a {
 
   .head h2 {
     font-size: 2.1rem;
+  }
+
+  .boards {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .board {
+    padding: 14px 16px;
   }
 
   .tag strong {
