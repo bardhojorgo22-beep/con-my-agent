@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MB4JWAZ4BX5F9WGCV5Y04YNY",
+  "session_id": "4c5d7ef4-fccc-40e2-95c9-799e0984a0ef",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T22:59:39.0176932Z",
+  "branch": "agent-files",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "devlog/bargain-test.md",
+    "scripts/bargain-test.mjs",
+    "scripts/bargains.json",
+    "scripts/lib/bargain.mjs",
+    "scripts/lib/llm.mjs",
+    "test/bargain-test.test.mjs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-sonnet-5-6",
+  "turn_id": "da31e856c412",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 76751,
+    "cache_read_tokens": 775885,
+    "output_tokens": 30897,
+    "api_call_count": 12
+  },
+  "session_token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 76751,
+    "cache_read_tokens": 775885,
+    "output_tokens": 30897,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 16,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 11,
+      "credentialed_uri": 0,
+      "entropy": 5,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
