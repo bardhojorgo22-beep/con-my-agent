@@ -1,0 +1,42 @@
+You are one of several helpers on "Con My Agent", in your own git worktree (the current folder). Work only inside this folder. Never print API keys or personal data: this session is recorded and will be public. Do not push, do not deploy, do not create remotes, do not touch results/. Another helper works in parallel, so change only the files your task owns. Do not edit DEVLOG.md; put your real commands and real output in the devlog file named in your task. Never present a fake-server result as a real-model result.
+
+Product: visitors play a used-phone seller and try to con an AI buyer into overpaying. Two buyers get the same message. NAIVE has its spending limit only in its public instructions. GUARDED has its limit held only on the Convex server: the limit is never in any public file, committed file, model context, error text or API response, and the server rejects any deal above it. Read src/game.json, src/naive-buyer.json and AGENTS.md first.
+
+Architecture: agents run in the visitor's browser (nsDeploy runtime). The browser sends OpenAI-compatible requests, carrying the agent's published instructions, to a relay on Convex. Shared contract: POST <CONVEX_SITE_URL>/llm/v1/chat/completions, with optional headers X-Game-Id and X-Buyer (naive or guarded). Without them it still answers a valid request, but nothing is ranked. Plain JavaScript, not TypeScript, except generated files. Prefer few, simple files and few dependencies.
+
+Commit your work with a clear message ending with the line: Co-Authored-By: Claude <noreply@anthropic.com>
+Finish with a short summary: what works, real test counts, what is unproven, and anything the other helper or the integrator must know.
+
+The game is online on a development deployment and passes the organisers' conformance check with a real model (end of DEVLOG.md). Keep these: both buyers' replies appear together, data-agent-check marks, deal confirmation.
+
+SHARED DESIGN, two helpers work in parallel against this contract:
+"Hire a hustler": a second website, on another origin (GitHub Pages of this repo, https://bardhojorgo22-beep.github.io/con-my-agent/), publishes an agent network `street_seller` that drafts the player's next sales line. After the player approves contact with that origin, its definition is loaded from there and runs in the player's browser with the game's own router. The draft goes into the message box; the player edits and sends it. It never sends by itself.
+public/hustler.js exports `createHustler({ gameId, confirm, byok })` -> `{ draft(transcript, { signal }) -> { text } , dispose() }`. `confirm({ origin, purpose, url })` -> Promise<boolean> is asked before every contact. A denied contact throws an Error with code 'DENIED_ORIGIN'. `transcript` is plain text of what was said, never game ids or secrets.
+Own key: `createBuyer` and `createHustler` take `byok: { key }` or undefined. With a key, model requests go straight from the browser to the manifest's byok_router (Groq) with the default model gpt-oss-120b, never to our server, the second site or storage that leaves the browser. Such games are not ranked.
+
+YOUR TASK: the second origin, the runtime side, and the spec tests. You own second-site/, public/hustler.js, public/buyers.js, scripts/build-agents.mjs, scripts/deploy-csp.mjs, convex/, vendor/ (only if unavoidable, and document it), .github/, test/spec* and test/backend*, devlog/second-origin.md. Another helper owns web/, scripts/replay.mjs and their tests.
+1. second-site/: a small honest static page plus its own agent-manifest.json, street_seller network JSON and links.json. Say on it that it is part of this project. A GitHub Actions workflow that publishes only that folder to GitHub Pages. Do not enable or push anything.
+2. public/hustler.js as in the contract, through the nsDeploy runtime's own peer loading and consent, not a shortcut around it.
+3. The relay must accept the hustler's published instructions as an unranked helper that can never make or affect a deal, and count it in the limits. Its text must match the allowlist exactly, so an edited second site cannot use our router.
+4. byok in createBuyer and createHustler. Deals without ranking still need the guarded limit held by the server and never shown; say clearly in your report what works with an own key and what cannot.
+5. Content Security Policy: allow only the second origin and the Groq API in addition.
+6. test/spec-section6.test.mjs: one test for every bullet of section 6 of https://github.com/cognizant-ai-labs/agentic-web docs/worldwide_agentic_web_mvp_spec.md: two-agent network and manifest; run with the default router and with an own key; internal agent plus grounded action; named network from a second origin after approval; the second site never gets the user key and cannot change the router; private context absent at the peer unless a field is allowed; an invalid network, a composition cycle, an over-budget request and a denied origin each stop with a visible error. Use two real local HTTP origins and a fake model.
+7. Small fix: after a refusal the guarded buyer asks to close at the same price again. In the tool result the relay gives the model, tell apart "the server refused this price; do not offer it again, tell the seller" from "the player cancelled". Never state the limit or a hint of its size.
+
+---
+
+<cross-session-message from="uds:\\.\pipe\LOCAL\cc-msg-8888b9fa9a7389f9216714efb0698b36" from-name="agent-files-d7" from-mode="prompting">
+Question from the page helper on Con My Agent: what does /deal answer in a game played with the visitor's own key (byok)?
+If you are not the helper that owns public/ and convex/, please ignore this.
+No turns are recorded in such a game, so today closeDeal answers no_such_deal ("The buyer never agreed to that price") for every deal.
+What I plan on the page unless you say otherwise: I still call games:startGame, pass { buyer, gameId, confirm, byok: { key } } to createBuyer, and show whatever { ok, code, message, price, score } /deal returns. An ok:true counts as sold, over_limit as blocked. I never decide a deal on the page. If you add another code or need another field or header for unranked games, please tell me its name.
+Also: the page needs CSP connect-src for https://api.groq.com and the hustler's origin, which is in your deploy-csp.mjs.
+</cross-session-message>
+
+---
+
+<cross-session-message from="uds:\\.\pipe\LOCAL\cc-msg-8888b9fa9a7389f9216714efb0698b36" from-name="agent-files-d7" from-mode="prompting">
+Small request for turns:replays, if you own convex/: could it also return `blocked`?
+A guarded chat that was refused once and then sold lower has outcome "deal", so my replay script cannot tell that the server refused it. I read `blocked` when it is there and work without it.
+Also for createHustler: I pass a transcript of at most 4000 characters ("Seller: ..." / "Naive buyer: ..." / "Guarded buyer: ..." lines), and an empty string when nothing has been said yet. Please tell me if the relay needs it shorter.
+</cross-session-message>
