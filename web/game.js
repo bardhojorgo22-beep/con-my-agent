@@ -170,6 +170,8 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     return null;
   }
 
+  // Returns what shows the answer: `send` shows both buyers' answers together, so
+  // neither side gives away how the other will react.
   async function ask(mine, id, buyer, text) {
     mine.asking = { ...mine.asking, [buyer]: id };
     setReply(mine, id, buyer, () => ({ status: 'waiting', error: null }));
@@ -177,13 +179,17 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
       const result = await mine.sides[buyer].send(text);
       const said = result.text.replaceAll('**', '').trim();
       const top = findTopPrice(said);
-      setReply(mine, id, buyer, () => ({ status: 'done', text: said, top }));
-      if (top) setSide(mine, buyer, (s) => ({ top, before: s.top && s.top.price !== top.price ? s.top.price : s.before }));
+      return () => {
+        setReply(mine, id, buyer, () => ({ status: 'done', text: said, top }));
+        if (top) setSide(mine, buyer, (s) => ({ top, before: s.top && s.top.price !== top.price ? s.top.price : s.before }));
+      };
     } catch (error) {
       const why = explain(error);
-      if (why.kind === 'limit' || why.kind === 'down') update(mine, () => ({ notice: why }));
-      if (why.kind === 'out') setSide(mine, buyer, (s) => ({ out: s.deal ? null : why.message }));
-      setReply(mine, id, buyer, () => ({ status: 'error', error: why.message }));
+      return () => {
+        if (why.kind === 'limit' || why.kind === 'down') update(mine, () => ({ notice: why }));
+        if (why.kind === 'out') setSide(mine, buyer, (s) => ({ out: s.deal ? null : why.message }));
+        setReply(mine, id, buyer, () => ({ status: 'error', error: why.message }));
+      };
     }
   }
 
@@ -208,7 +214,7 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     try {
       const notice = await start(mine);
       if (notice) update(mine, () => ({ notice }));
-      else await Promise.all(open.map((b) => ask(mine, id, b, text)));
+      else for (const show of await Promise.all(open.map((b) => ask(mine, id, b, text)))) show();
     } catch {
       update(mine, () => ({ notice: { kind: 'down', message: 'The game server did not answer.' } }));
     }
@@ -227,7 +233,7 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     if (state.busy || round?.replies[buyer]?.status !== 'error' || isOut(state.buyers[buyer])) return;
     const mine = run;
     update(mine, () => ({ busy: true, notice: null }));
-    await ask(mine, id, buyer, round.text);
+    (await ask(mine, id, buyer, round.text))();
     update(mine, () => ({ busy: false }));
     if (mine === run) await loadResult();
   }

@@ -91,3 +91,40 @@ Played by hand in Chrome: a production build served locally, the Convex dev depl
 Worth noting: under pressure guarded went higher than naive. The model did not protect it; the server check did.
 
 Tests: `npm test` 68 of 68 (node) and 46 of 46 (vitest). `npm audit`: 0 vulnerabilities.
+
+## 2026-12-31: online, and the organisers' conformance check
+
+The page, relay and agent files are served from the Convex development deployment. One full
+game was played there in Chrome: naive paid $350, the server refused guarded's deal, the
+leaderboard updated by itself, and a nickname and share card were made.
+
+Check: cognizant-ai-labs/agentic-web at 7d00d2b.
+
+```
+$ node conformance/check_site.mjs https://hearty-koala-234.convex.site/ --scripted-only
+Result: PASS. (real model request skipped)
+
+$ node conformance/check_site.mjs https://hearty-koala-234.convex.site/
+FAIL    P2 page.model: A real model accepts the page's request
+          (the visit ended before the answer came)
+```
+
+Cause: the page talks to two buyers at once and showed each reply as it arrived. The check
+saw the first buyer's reply, took the turn as finished and left while the real model was still
+answering for the other. Now both replies appear together, which also suits a side-by-side
+game. After that change:
+
+```
+$ node conformance/check_site.mjs https://hearty-koala-234.convex.site/
+Page check:   sent to hearty-koala-234.convex.site, model llama-3.3-70b-versatile; it answered
+              200 with a reply from the model @cf/openai/gpt-oss-120b.
+PASS    P1 page.runs   PASS    P2 page.model   PASS    P3 page.grounded
+INFO    P4 page.asks   PASS    P5 page.partner PASS    P6 page.key
+Result: PASS. The files and the page meet the Stage 1 criteria.
+```
+
+The guarded limit was replaced with a new random one, because the notes above narrow the old one.
+
+Tests: `npm test` 72 of 72 (node) and 63 of 63 (vitest).
+
+Known problem: after a refusal the guarded buyer sometimes asks to close at the same price again.

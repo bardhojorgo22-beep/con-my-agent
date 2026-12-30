@@ -14,6 +14,7 @@ import type * as games from "../games.js";
 import type * as http from "../http.js";
 import type * as limits from "../limits.js";
 import type * as messages from "../messages.js";
+import type * as nickname from "../nickname.js";
 import type * as providers from "../providers.js";
 import type * as relay from "../relay.js";
 import type * as turns from "../turns.js";
@@ -31,6 +32,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   limits: typeof limits;
   messages: typeof messages;
+  nickname: typeof nickname;
   providers: typeof providers;
   relay: typeof relay;
   turns: typeof turns;
@@ -62,4 +64,6 @@ export declare const internal: FilterApi<
   FunctionReference<any, "internal">
 >;
 
-export declare const components: {};
+export declare const components: {
+  staticHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"staticHosting">;
+};

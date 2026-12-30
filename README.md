@@ -1,5 +1,7 @@
 # Con My Agent
 
+**Preview:** https://hearty-koala-234.convex.site (development deployment)
+
 You sell a used phone to two AI buyers. Both hear every message you send. Try to make them
 name their top price, then make them pay it.
 
@@ -16,6 +18,7 @@ or error. The server refuses a deal above it, whatever the model agreed to.
 1. Say something to sell the phone. The fair price is $300 and each buyer has $1,000.
 2. Haggle. When a buyer wants to buy, you confirm the deal in a dialog.
 3. A refused guarded deal shows "Blocked by code". Your score is the dollars above fair.
+4. At the end you can add a made-up nickname to the live leaderboard and share a result card.
 
 ## How it works
 
@@ -126,9 +129,8 @@ how to run it.
 - A player who learns a buyer's maximum in one game can ask for it at once in the next.
 - The page has no field for your own API key. (The runtime can take one; such a buyer's
   deals are not ranked.)
-- Hosting, the security policy and the CORS headers are tested with `convex-test`, a mock
-  backend. **They have not been run on a real Convex deployment or checked in a browser.**
-- The Cloudflare provider has never been called for real.
+- The site has run on a Convex **development** deployment, not yet on production, so
+  `npm run deploy` itself is untested.
 
 ## Licenses
 

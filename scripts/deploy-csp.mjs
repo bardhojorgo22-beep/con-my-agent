@@ -12,7 +12,7 @@ export function contentSecurityPolicy({ siteUrl, cloudUrl }) {
     "default-src 'none'",
     "script-src 'self'",
     "style-src 'self'",
-    "img-src 'self' data:", // the icon is a data: URL
+    "img-src 'self' data: blob:", // the icon is a data: URL, the share card a blob: URL
     // 'self' is the hosted page; the site URL is for a build served elsewhere.
     `connect-src 'self' ${site} ${cloud} ${cloud.replace(/^http/, 'ws')}`,
     "base-uri 'none'",

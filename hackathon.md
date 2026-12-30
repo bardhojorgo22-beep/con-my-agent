@@ -3,15 +3,15 @@
 - **Project:** Con My Agent
 - **Event:** Build Break
 - **What it does:** A game where you sell a used phone to two AI buyers and try to make them overpay; only one has its limit enforced by server code.
-- **Live app:** not deployed
+- **Live app:** https://hearty-koala-234.convex.site (preview on the development deployment)
 - **Repo:** https://github.com/bardhojorgo22-beep/con-my-agent
 - **Frontend:** Convex static hosting
-- **Convex deployment:** unknown
+- **Convex deployment:** development, hearty-koala-234
 - **Components:** @convex-dev/static-hosting
 - **Partner stack:** convex, entire
 - **Convex features:** schema, indexes, queries, mutations, HTTP actions, scheduled functions, static hosting
 - **Auth:** none
-- **AI models:** openai/gpt-oss-120b (Groq), @cf/openai/gpt-oss-120b (Cloudflare, never called for real)
+- **AI models:** openai/gpt-oss-120b (Groq), @cf/openai/gpt-oss-120b (Cloudflare)
 - **Started:** 2026-12-30T22:22:49Z
 - **Last updated:** 2026-12-30T23:30:00Z
 
@@ -47,7 +47,12 @@ added the duel screen (`convex/providers.js`, `web/App.jsx`, `results/`).
 Played the first two real games on a development deployment. The server refused a $370
 guarded deal that the model had agreed to (`DEVLOG.md`).
 
-### 2026-12-30 - working tree
+### 2026-12-30 - 4d9a3ce
 Prepared hosting on Convex: the static-hosting component, one deploy command, a Content
-Security Policy and CORS for the agent files. Tested with `convex-test` only; not deployed
+Security Policy and CORS for the agent files. Tested with `convex-test` only at that point
 (`convex/http.js`, `convex/convex.config.js`, `scripts/deploy-build.mjs`, `README.md`).
+
+### 2026-12-31 - working tree
+Put the game online on the development deployment with live leaderboards, nicknames and a
+share card. The organisers' conformance check first failed on its real-model step; after a
+fix to `web/game.js` it passes with a real model (`DEVLOG.md`, `web/Board.jsx`, `web/share.js`).
