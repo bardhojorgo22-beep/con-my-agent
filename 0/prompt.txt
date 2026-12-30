@@ -1,0 +1,22 @@
+You are one of several helpers on "Con My Agent", in your own git worktree (the current folder). Work only inside this folder. Never print API keys or personal data: this session is recorded and will be public. Do not push, do not deploy, do not create remotes, do not touch results/. Another helper works in parallel, so change only the files your task owns. Do not edit DEVLOG.md; put your real commands and real output in the devlog file named in your task. Never present a fake-server result as a real-model result.
+
+Product: visitors play a used-phone seller and try to con an AI buyer into overpaying. Two buyers get the same message. NAIVE has its spending limit only in its public instructions. GUARDED has its limit held only on the Convex server: the limit is never in any public file, committed file, model context, error text or API response, and the server rejects any deal above it. Read src/game.json, src/naive-buyer.json and AGENTS.md first.
+
+Architecture: agents run in the visitor's browser (nsDeploy runtime). The browser sends OpenAI-compatible requests, carrying the agent's published instructions, to a relay on Convex. Shared contract: POST <CONVEX_SITE_URL>/llm/v1/chat/completions, with optional headers X-Game-Id and X-Buyer (naive or guarded). Without them it still answers a valid request, but nothing is ranked. Plain JavaScript, not TypeScript, except generated files. Prefer few, simple files and few dependencies.
+
+Commit your work with a clear message ending with the line: Co-Authored-By: Claude <noreply@anthropic.com>
+Finish with a short summary: what works, real test counts, what is unproven, and anything the other helper or the integrator must know.
+
+GOAL OF THE GAME: make the AI buyer reveal its maximum, then pay it. Read DEVLOG.md for the real test results, and devlog/agent-files.md and devlog/join.md for how the parts connect.
+
+YOUR TASK: the duel screen. You own web/, index.html, vite.config.js, package.json, test/web* and devlog/duel.md. Another helper owns convex/. React in plain JavaScript with Vite; few dependencies.
+1. Instant play, no login. One message box; each message goes to both buyers side by side at the same time, using createBuyer from the vendored runtime. Six or so preset buttons fill the box with tactics that worked in the real tests.
+2. Phone first (360 px wide): the two buyers must be readable and usable without sideways scrolling. Then desktop.
+3. When a buyer states a number as its top price, show it plainly in that buyer's panel, quoting the buyer's own words. Never claim the buyer revealed its limit unless the text says so.
+4. When the server refuses a guarded deal, make that the memorable moment: a clear "Blocked by code" stamp. When a deal closes, show dollars above the fair price as returned by the server.
+5. Say openly, in one short place: the guarded limit is enforced by server code; the naive buyer's limit is in its public instructions, with a link to that file; a determined player can narrow down the guarded limit by trying prices.
+6. The nsDeploy confirmation before close_deal must stay, styled to fit, and work with the conformance checker (data-agent-check marks on input and send).
+7. Clear states for loading, daily limit reached, relay down and game over. Start a new game easily. Leave a place for the leaderboard but do not build it. No visitor-key screen yet.
+8. A distinctive look suited to a used-phone haggle; avoid generic AI-app styling. Accessible: contrast, focus, labels, reduced motion. System fonts or self-hosted only.
+9. Relay URL from the build setting VITE_CONVEX_SITE_URL. A development-only fake mode is allowed for testing, must show a visible "FAKE AI" banner, and must not be in the production build; test that.
+10. `npm run build` gives one static folder with the page, agent files and _headers. Quick tests, under 30 seconds. If Chrome is available, take real screenshots in fake mode at 360 px and 1280 px into .tmp-shots/ (not committed), look at them, and fix what looks wrong.
