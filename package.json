@@ -8,15 +8,21 @@
     "node": ">=22.15"
   },
   "scripts": {
-    "build": "node scripts/build-agents.mjs --dist",
-    "test": "node --test && vitest run test/backend.test.jsx"
+    "dev": "vite",
+    "dev:fake": "vite --mode fake",
+    "build": "node scripts/build-agents.mjs && vite build",
+    "test": "node --test && vitest run test/backend.test.jsx test/web.test.jsx"
   },
   "dependencies": {
-    "convex": "^1.52.0"
+    "convex": "^1.52.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",
     "convex-test": "^0.0.76",
+    "happy-dom": "^21.0.4",
+    "vite": "^8.4.6",
     "vitest": "^4.1.12"
   },
   "overrides": {

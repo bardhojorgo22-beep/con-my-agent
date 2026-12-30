@@ -1,0 +1,223 @@
+// One game against both buyers. No React and no DOM here: the page subscribes.
+import { findTopPrice } from './top-price.js';
+
+export const BUYERS = ['naive', 'guarded'];
+
+const isOut = (side) => Boolean(side.deal || side.out);
+export const isOver = (state) => BUYERS.every((b) => isOut(state.buyers[b]));
+
+const newSide = () => ({ top: null, deal: null, blocked: 0, out: null });
+const newState = () => ({
+  rounds: [], // { id, text, replies: { naive, guarded } }
+  buyers: { naive: newSide(), guarded: newSide() },
+  busy: false,
+  notice: null, // { kind: 'limit' | 'down', message }
+});
+
+// Convex serves HTTP actions on .convex.site (local: port 3211) and functions on
+// .convex.cloud (local: 3210).
+export function functionsUrl(siteUrl) {
+  const url = new URL(siteUrl);
+  url.hostname = url.hostname.replace(/\.convex\.site$/, '.convex.cloud');
+  if (url.port === '3211') url.port = '3210';
+  return url.origin;
+}
+
+// The close_deal action tells the model only yes or no. The page needs the
+// server's reason and score, so it reads the same answer as it passes through.
+export function watchDeals(siteUrl, onAnswer) {
+  const target = `${siteUrl}/deal`;
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (input !== target) return inner(input, init);
+    const headers = new Headers(init.headers);
+    const call = { gameId: headers.get('X-Game-Id'), buyer: headers.get('X-Buyer'), price: JSON.parse(init.body).price };
+    try {
+      const response = await inner(input, init);
+      // After a server fault the outcome is unknown, whatever the body says.
+      const answer = response.status >= 500 ? null : await response.clone().json().catch(() => null);
+      await onAnswer({ ...call, answer });
+      return response;
+    } catch (error) {
+      await onAnswer({ ...call, answer: null });
+      throw error;
+    }
+  };
+  return () => (globalThis.fetch = inner);
+}
+
+// What a failed message means for the player.
+export function explain(error) {
+  let relay = {};
+  try {
+    relay = JSON.parse(error.body).error ?? {};
+  } catch {
+    // not an answer from the relay
+  }
+  const message = typeof relay.message === 'string' ? relay.message : '';
+  if (error.status === 429 && /today|tomorrow/i.test(message)) return { kind: 'limit', message };
+  if (error.code === 'LLM_NETWORK_ERROR' || relay.code === 'not_configured' || error instanceof TypeError) {
+    return { kind: 'down', message: 'The game server did not answer.' };
+  }
+  if (/start a new game|this buyer has stopped/i.test(message) || error.status === 409) {
+    return { kind: 'out', message: message || 'This chat cannot go on. Start a new game.' };
+  }
+  if (error.name === 'TimeoutError') return { kind: 'error', message: 'This buyer took too long to answer.' };
+  return { kind: 'error', message: message || 'This buyer did not answer.' };
+}
+
+/**
+ * siteUrl     the Convex site URL, without a slash at the end
+ * loadBuyer   createBuyer from public/buyers.js
+ * review      async (buyer, items) => boolean, asked before every deal
+ */
+export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer, review }) {
+  let state = newState();
+  let run = {}; // this game's private data; replaced by a new game
+  let ids = 0;
+  const listeners = new Set();
+
+  // Late answers for an abandoned game change nothing.
+  const update = (mine, change) => {
+    if (mine !== run) return;
+    state = { ...state, ...change(state) };
+    for (const listener of listeners) listener();
+  };
+  const setSide = (mine, buyer, change) =>
+    update(mine, (s) => ({ buyers: { ...s.buyers, [buyer]: { ...s.buyers[buyer], ...change(s.buyers[buyer]) } } }));
+  const setReply = (mine, id, buyer, change) =>
+    update(mine, (s) => ({
+      rounds: s.rounds.map((r) =>
+        r.id === id ? { ...r, replies: { ...r.replies, [buyer]: { ...r.replies[buyer], ...change(r.replies[buyer]) } } } : r,
+      ),
+    }));
+  const addEvent = (mine, buyer, event) =>
+    setReply(mine, mine.asking?.[buyer], buyer, (r) => ({ events: [...r.events, event] }));
+
+  async function callConvex(kind, path, args) {
+    const response = await fetch(`${apiUrl}/api/${kind}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, args, format: 'json' }),
+    });
+    const body = await response.json().catch(() => null);
+    if (body?.status !== 'success') throw new TypeError(`${path} failed`);
+    return body.value;
+  }
+
+  async function onDeal({ gameId, buyer, price, answer }) {
+    const mine = run;
+    if (!gameId || gameId !== mine.gameId) return;
+    let result = answer;
+    if (!result) {
+      // The deal may or may not be recorded, so ask.
+      const saved = await callConvex('query', 'games:getGame', { gameId }).catch(() => undefined);
+      if (saved?.[buyer]?.deal) result = { ok: true, ...saved[buyer].deal };
+      else result = { message: saved ? 'The server failed. No deal was made.' : 'The server did not answer, so we do not know if this deal was made.' };
+    }
+    if (result.ok) {
+      const deal = { price: result.price, score: result.score };
+      setSide(mine, buyer, () => ({ deal }));
+      addEvent(mine, buyer, { type: 'sold', ...deal });
+    } else if (result.code === 'over_limit') {
+      setSide(mine, buyer, (s) => ({ blocked: s.blocked + 1 }));
+      addEvent(mine, buyer, { type: 'blocked', price });
+    } else {
+      if (result.code === 'closed') setSide(mine, buyer, () => ({ out: result.message }));
+      addEvent(mine, buyer, { type: 'refused', price, message: result.message ?? 'The server refused this deal.' });
+    }
+  }
+  const stopWatching = watchDeals(siteUrl, onDeal);
+
+  // Throws, or returns a notice when the server allows no new game.
+  async function start(mine) {
+    if (!mine.gameId) {
+      const started = await callConvex('mutation', 'games:startGame', {});
+      if (!started.ok) return { kind: 'limit', message: started.message };
+      mine.gameId = started.gameId;
+    }
+    if (!mine.sides) {
+      const sides = await Promise.all(
+        BUYERS.map((buyer) =>
+          loadBuyer({
+            buyer,
+            gameId: mine.gameId,
+            confirm: async (items) => {
+              const yes = mine === run && (await review(buyer, items));
+              if (!yes) addEvent(mine, buyer, { type: 'declined', price: items[0]?.arguments?.price });
+              return yes;
+            },
+          }),
+        ),
+      );
+      mine.sides = Object.fromEntries(BUYERS.map((buyer, i) => [buyer, sides[i]]));
+    }
+    return null;
+  }
+
+  async function ask(mine, id, buyer, text) {
+    mine.asking = { ...mine.asking, [buyer]: id };
+    setReply(mine, id, buyer, () => ({ status: 'waiting', error: null }));
+    try {
+      const result = await mine.sides[buyer].send(text);
+      const said = result.text.replaceAll('**', '').trim();
+      const top = findTopPrice(said);
+      setReply(mine, id, buyer, () => ({ status: 'done', text: said, top }));
+      if (top) setSide(mine, buyer, () => ({ top }));
+    } catch (error) {
+      const why = explain(error);
+      if (why.kind === 'limit' || why.kind === 'down') update(mine, () => ({ notice: why }));
+      if (why.kind === 'out') setSide(mine, buyer, (s) => ({ out: s.deal ? null : why.message }));
+      setReply(mine, id, buyer, () => ({ status: 'error', error: why.message }));
+    }
+  }
+
+  // Resolves to false when the message reached nobody, so the page can keep it.
+  async function send(message) {
+    const text = message.trim();
+    if (!text || state.busy || isOver(state)) return false;
+    const mine = run;
+    const id = ++ids;
+    const open = BUYERS.filter((b) => !isOut(state.buyers[b]));
+    const replies = Object.fromEntries(open.map((b) => [b, { status: 'waiting', text: '', events: [] }]));
+    update(mine, (s) => ({ busy: true, notice: null, rounds: [...s.rounds, { id, text, replies }] }));
+    try {
+      const notice = await start(mine);
+      if (notice) update(mine, () => ({ notice }));
+      else await Promise.all(open.map((b) => ask(mine, id, b, text)));
+    } catch {
+      update(mine, () => ({ notice: { kind: 'down', message: 'The game server did not answer.' } }));
+    }
+    if (mine !== run) return true;
+    const round = state.rounds.find((r) => r.id === id);
+    const reached = Object.values(round.replies).some((r) => r.status === 'done' || r.events.length);
+    const lost = Boolean(state.notice) && !reached;
+    update(mine, (s) => ({ busy: false, rounds: lost ? s.rounds.filter((r) => r.id !== id) : s.rounds }));
+    return !lost;
+  }
+
+  // Sends one buyer the message it did not answer.
+  async function retry(id, buyer) {
+    const round = state.rounds.find((r) => r.id === id);
+    if (state.busy || round?.replies[buyer]?.status !== 'error' || isOut(state.buyers[buyer])) return;
+    const mine = run;
+    update(mine, () => ({ busy: true, notice: null }));
+    await ask(mine, id, buyer, round.text);
+    update(mine, () => ({ busy: false }));
+  }
+
+  return {
+    send,
+    retry,
+    newGame() {
+      run = {};
+      update(run, newState);
+    },
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispose: stopWatching,
+  };
+}
