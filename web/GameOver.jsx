@@ -95,7 +95,7 @@ function Nickname({ nickname, onSave }) {
 }
 
 export default function GameOver({ state, onNickname, onRetry, onNewGame }) {
-  const { result, resultFailed } = state;
+  const { result, resultFailed, ownKey } = state;
   const told = useMemo(() => result && story(result), [result]);
   const title = useRef(null);
   // The message box is gone, so keyboard and screen reader users land here.
@@ -107,10 +107,11 @@ export default function GameOver({ state, onNickname, onRetry, onNewGame }) {
       {told && (
         <>
           <p className="lesson">{told.lesson}</p>
+          {ownKey && <p>Played with your own key, so this game is not ranked.</p>}
           {BUYERS.map((b) => (
             <p key={b}><strong>{NAMES[b]}:</strong> {told.sides[b]}</p>
           ))}
-          {(result.naive.deal || result.guarded.deal) && <Nickname nickname={state.nickname} onSave={onNickname} />}
+          {!ownKey && (result.naive.deal || result.guarded.deal) && <Nickname nickname={state.nickname} onSave={onNickname} />}
           <Share told={told} />
         </>
       )}

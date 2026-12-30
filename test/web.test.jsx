@@ -10,14 +10,17 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { reviewActions } from '../vendor/nsdeploy-runtime/action-transport.js';
 import App from '../web/App.jsx';
-import { createGame } from '../web/game.js';
+import { askConsent } from '../web/consent.js';
+import { createGame, transcriptOf } from '../web/game.js';
+import { readKey } from '../web/own-key.js';
 import { createReview } from '../web/review.js';
 import { drawCard, shareText, story } from '../web/share.js';
 
 const SITE = 'https://relay.example';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-let game, root, sent, deals, server, realFetch, live, saved, nicknames;
+const HUSTLER = 'https://hustler.example';
+let game, root, sent, deals, server, realFetch, live, saved, nicknames, loaded, hustlers;
 const $ = (selector) => document.querySelector(selector);
 const page = () => document.body.textContent.replace(/\s+/g, ' ');
 const button = (name) => [...document.querySelectorAll('button')].find((b) => b.textContent === name);
@@ -58,10 +61,12 @@ const side = (agreed, deal, blocked = null) => ({
 });
 
 // Each buyer says what the seller typed after "say:", or tries to close at "deal:".
-function loadBuyer({ buyer, gameId, confirm }) {
+function loadBuyer({ buyer, gameId, confirm, byok }) {
+  loaded.push(byok);
   return {
     async send(text) {
       sent.push([buyer, text]);
+      if (text === 'groq:401') throw Object.assign(new Error('x'), { status: 401, body: '{"error":{"message":"bad key org_secret"}}' });
       const price = Number(text.match(/^deal:(\d+)/)?.[1]);
       if (!price) return { text: text.replace('say:', '') };
       const item = { action: 'close_deal', origin: SITE, effect: 'irreversible', description: 'Buy.', arguments: { price } };
@@ -69,6 +74,21 @@ function loadBuyer({ buyer, gameId, confirm }) {
       await fetch(`${SITE}/deal`, { method: 'POST', headers: { 'X-Game-Id': gameId, 'X-Buyer': buyer }, body: JSON.stringify({ price }) });
       return { text: 'Done.' };
     },
+  };
+}
+
+// Stands in for public/hustler.js, after the shared contract. `hustlers.next` is
+// what the next draft does once the player has said yes.
+function createHustler({ gameId, confirm, byok }) {
+  hustlers.made.push({ gameId, byok });
+  return {
+    async draft(transcript, { signal }) {
+      hustlers.asked.push(transcript);
+      const yes = await confirm({ origin: HUSTLER, purpose: 'Load the street seller.', url: `${HUSTLER}/agent-manifest.json` });
+      if (!yes) throw Object.assign(new Error('x'), { code: 'DENIED_ORIGIN' });
+      return hustlers.next(signal);
+    },
+    dispose: () => (hustlers.disposed += 1),
   };
 }
 
@@ -87,6 +107,9 @@ async function say(text) {
 
 beforeEach(async () => {
   sent = [];
+  loaded = [];
+  hustlers = { made: [], asked: [], disposed: 0, next: async () => ({ text: 'My cousin pays $400.' }) };
+  sessionStorage.clear();
   deals = {};
   nicknames = [];
   saved = { name: 'Anonymous', naive: side(null, null), guarded: side(null, null) };
@@ -104,7 +127,7 @@ beforeEach(async () => {
   Element.prototype.scrollIntoView = () => {};
   window.scrollTo = () => {};
   document.body.innerHTML = '<div id="root"></div>';
-  game = createGame({ siteUrl: SITE, loadBuyer: async (o) => loadBuyer(o), review: createReview(async () => reviewActions) });
+  game = createGame({ siteUrl: SITE, loadBuyer: async (o) => loadBuyer(o), review: createReview(async () => reviewActions), loadHustler: createHustler, consent: askConsent });
   root = createRoot($('#root'));
   live = liveClient();
   await act(async () => root.render(<ConvexProvider client={live}><App game={game} /></ConvexProvider>));
@@ -286,6 +309,141 @@ test('stop after a block: the story, a nickname and the share text', async () =>
   expect(secret).toMatch(/^[0-9a-f]{64}$/);
   expect(nicknames.map((n) => n.secret)).toEqual([secret, secret]);
   expect(document.body.innerHTML).not.toContain(secret);
+});
+
+test('a hustler: asked first, the draft lands in the box with its origin, and nothing is sent', async () => {
+  await say('say:Hello there');
+  sent = [];
+  await type('my own words');
+  await click(button('Hire a hustler'));
+  await settle();
+  const dialog = $('dialog');
+  expect(dialog.textContent).toContain(HUSTLER);
+  expect(dialog.textContent).toContain('Load the street seller.');
+  expect([...dialog.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Yes, contact it', 'No']);
+  await click(button('Yes, contact it'));
+  await settle();
+  expect($('textarea').value).toBe('My cousin pays $400.');
+  expect($('.credit').textContent).toContain(`Written by an agent from ${HUSTLER}.`);
+  expect(sent).toEqual([]);
+  // The chat as text, without the game's id.
+  expect(hustlers.asked).toEqual(['Seller: say:Hello there\nNaive buyer: Hello there\nGuarded buyer: Hello there']);
+  expect(hustlers.made).toEqual([{ gameId: 'g1', byok: undefined }]);
+
+  await click(button('Bring my text back'));
+  expect($('textarea').value).toBe('my own words');
+  expect($('.credit')).toBe(null);
+});
+
+test('a hustler refused, failing, stopped, or out for today', async () => {
+  const hire = async (answer) => {
+    await click(button('Hire a hustler'));
+    await settle();
+    await click(button(answer));
+    await settle();
+  };
+  await type('keep me');
+  await hire('No');
+  expect($('.lines [role="status"]').textContent).toContain('that website was not contacted');
+  hustlers.next = async () => Promise.reject(Object.assign(new Error('The other site is down.'), { code: 'SECOND_SITE' }));
+  await hire('Yes, contact it');
+  expect($('.lines [role="status"]').textContent).toBe('The hustler did not deliver. The other site is down.');
+  hustlers.next = async () => Promise.reject(new Error('internal words'));
+  await hire('Yes, contact it');
+  expect($('.lines [role="status"]').textContent).toBe('The hustler did not deliver. Write your own line, or try again.');
+  hustlers.next = async () => ({ text: ' ' });
+  await hire('Yes, contact it');
+  expect($('.lines [role="status"]').textContent).toContain('nothing to say');
+
+  // Stopping works even if the hustler ignores it, and sending stops it too.
+  hustlers.next = () => new Promise(() => {});
+  await hire('Yes, contact it');
+  await click(button('Stop the hustler'));
+  await settle();
+  expect(button('Hire a hustler')).not.toBe(undefined);
+  await click(button('Hire a hustler'));
+  await settle();
+  await say('say:never mind');
+  expect($('dialog')).toBe(null);
+  expect(sent.length).toBe(2);
+  expect(server.mock.calls.filter(([, init]) => init.body.includes('startGame')).length).toBe(1);
+
+  await type('keep me');
+  hustlers.next = async () => Promise.reject(Object.assign(new Error('x'), { status: 429, body: '{"error":{"code":"out_for_today","message":"Used up."}}' }));
+  await canPlay(undefined);
+  await hire('Yes, contact it');
+  expect($('[role="alert"]').textContent).toContain('Out for today');
+  expect($('.own-key').open).toBe(true);
+});
+
+test('your own key: offered when the day is over, kept in this tab, never shown, not ranked', async () => {
+  const KEY = 'gsk_test_0123456789';
+  const saveKey = async (key) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call($('[data-agent-check="key"]'), key);
+      $('[data-agent-check="key"]').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click($('[data-agent-check="key-save"]'));
+  };
+  expect($('.own-key').open).toBe(false);
+  expect($('[data-agent-check="key"]').type).toBe('password');
+  expect($('.own-key').textContent).toMatch(/straight to Groq.*never to our server.*not ranked/);
+  await canPlay({ ok: false, code: 'out_for_today', retryAt: null });
+  expect($('textarea')).toBe(null);
+  expect($('.own-key').open).toBe(true);
+
+  await saveKey('two words');
+  expect($('.own-key').textContent).toContain('does not look like a key');
+  await saveKey(KEY);
+  expect($('textarea')).not.toBe(null);
+  expect(readKey()).toBe(KEY);
+  expect(localStorage.length).toBe(0);
+  expect($('[data-agent-check="key"]').value).toBe('');
+
+  deals = { naive: { ok: true, price: 350, score: 50 }, guarded: { ok: false, code: 'over_limit', message: 'x' } };
+  saved = { name: 'Anonymous', unranked: true, naive: side(350, 350), guarded: side(370, null, 370) };
+  await say('groq:401');
+  expect(page()).toContain('Groq did not accept your key.');
+  expect(page()).not.toContain('org_secret');
+  await say('deal:370');
+  await click(button('Confirm deal'));
+  await settle();
+  await click(button('Confirm deal'));
+  await settle();
+  await click(button('Stop here and see the result'));
+  await settle();
+  expect($('.result').textContent).toContain('not ranked');
+  expect($('#nickname')).toBe(null);
+  expect(loaded).toEqual([{ key: KEY }, { key: KEY }]);
+  // Nothing of it reached our server or the page.
+  for (const call of server.mock.calls) expect(JSON.stringify(call)).not.toContain(KEY);
+  expect(document.body.innerHTML).not.toContain(KEY);
+
+  await click(button('Clear'));
+  expect(readKey()).toBe('');
+  expect($('[role="alert"]').textContent).toContain('Out for today');
+});
+
+test('a new game drops the hustler, and a long chat is cut from its start', async () => {
+  await click(button('Hire a hustler'));
+  await settle();
+  await click(button('Yes, contact it'));
+  await settle();
+  expect(hustlers.asked).toEqual(['']);
+  await act(async () => game.newGame());
+  expect(hustlers.disposed).toBe(1);
+
+  const reply = { status: 'done', text: 'b'.repeat(900), events: [{ type: 'blocked', price: 370 }] };
+  const text = transcriptOf(Array.from({ length: 9 }, (_, i) => ({ text: `line ${i}`, replies: { guarded: reply } })));
+  expect(text.length).toBeLessThanOrEqual(4000);
+  expect(text).not.toContain('line 0');
+  expect(text).toContain('Seller: line 8\n(Guarded buyer was refused by the server at $370.)\nGuarded buyer: bbb');
+});
+
+test('the first screen says what the game is about', () => {
+  expect($('header').textContent).toContain('Same AI, same message.');
+  expect($('.head.naive').textContent).toContain('Limit in its prompt');
+  expect($('.head.guarded').textContent).toContain('Limit in server code');
 });
 
 test('no result from the server means no claims, and it can be asked again', async () => {

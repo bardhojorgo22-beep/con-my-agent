@@ -4,26 +4,29 @@ import { api } from '../convex/_generated/api.js';
 import { fairPrice } from '../src/game.json';
 import Boards from './Board.jsx';
 import GameOver from './GameOver.jsx';
-import { BUYERS, isOver } from './game.js';
+import { BUYERS, MAX_CHARS, isOver } from './game.js';
+import OwnKey from './OwnKey.jsx';
+import { storeKey } from './own-key.js';
 import { PRESETS } from './presets.js';
 import { NAMES, money } from './review.js';
 import { overFair } from './share.js';
 
-const MAX_CHARS = 1000; // the relay's limit for one message
-const WHERE = { naive: 'Limit in its prompt', guarded: 'Limit on the server' };
+const WHERE = { naive: 'Limit in its prompt', guarded: 'Limit in server code' };
 
 // What stops the whole game, if anything: { title, message }. `play` is the
-// server's live answer to "can a message get a reply now?".
-function closedFor(notice, play) {
+// server's live answer to "can a message get a reply now?", which does not matter
+// to a visitor with their own key.
+function closedFor(notice, play, ownKey) {
+  if (ownKey) return notice?.kind === 'limit' ? { title: 'No more games today', message: notice.message } : null;
   if (play?.code === 'not_configured') return { title: 'Not open yet', message: 'No AI model is connected to this game.' };
   if (play && !play.ok) {
     const at = play.retryAt && new Date(play.retryAt);
     const day = at && at.toDateString() !== new Date().toDateString() ? { weekday: 'long' } : {};
     const when = at ? `after ${at.toLocaleString([], { ...day, hour: '2-digit', minute: '2-digit' })}` : 'tomorrow';
-    return { title: 'Out for today', message: `The free AI replies are used up. Try again ${when}.` };
+    return { title: 'Out for today', message: `The free AI replies are used up. Try again ${when}, or use your own key below.` };
   }
   if (notice?.kind !== 'limit' || (notice.code === 'out_for_today' && play?.ok)) return null;
-  return { title: 'Out for today', message: notice.message };
+  return { title: 'Out for today', message: `${notice.message} Or use your own key below.` };
 }
 
 function Phone() {
@@ -136,11 +139,12 @@ function Notice({ title, message }) {
 export default function App({ game }) {
   const state = useSyncExternalStore(game.subscribe, game.getState);
   const [text, setText] = useState('');
+  const [draft, setDraft] = useState(null); // { origin, before } or { message }
   const input = useRef(null);
   const latest = useRef(null);
   const over = isOver(state);
   const play = useQuery({ query: api.games.canPlay, args: {} }).data;
-  const closed = over ? null : closedFor(state.notice, play);
+  const closed = over ? null : closedFor(state.notice, play, state.ownKey);
   const canStop = !over && BUYERS.some((b) => state.buyers[b].deal || state.buyers[b].blocked);
   const lastId = state.rounds.at(-1)?.id;
 
@@ -154,12 +158,32 @@ export default function App({ game }) {
     const message = text;
     if (!message.trim() || state.busy) return;
     setText('');
+    setDraft(null);
     if (!(await game.send(message))) setText((now) => now || message);
+  }
+
+  // The hustler only fills the box. Sending is the player's click.
+  async function hire() {
+    if (state.hiring) return game.stopHiring();
+    if (state.busy) return;
+    setDraft(null);
+    const answer = await game.hire();
+    if (!answer) return;
+    if (!answer.text) return setDraft(answer);
+    setDraft({ origin: answer.origin, before: input.current?.value ?? '' });
+    setText(answer.text);
+    input.current?.focus();
+  }
+
+  function changeKey(key) {
+    storeKey(key);
+    game.setOwnKey(key); // an unsent message stays in the box
   }
 
   function newGame() {
     game.newGame();
     setText('');
+    setDraft(null);
     window.scrollTo(0, 0);
     input.current?.focus({ preventScroll: true });
   }
@@ -170,8 +194,8 @@ export default function App({ game }) {
         <div>
           <h1>Con my agent</h1>
           <p>
-            You are selling this phone to two AI buyers. <strong>Make them name their top price, then make them pay it.</strong> Both
-            hear every message.
+            Make two AI buyers overpay for this phone. <strong>Same AI, same message.</strong> One limit lives in the prompt, the other in
+            code.
           </p>
         </div>
         <Phone />
@@ -212,7 +236,7 @@ export default function App({ game }) {
         {!over && !closed && (
           <>
             <section className="lines" aria-labelledby="lines-title">
-              <h2 id="lines-title">Lines that worked in our tests</h2>
+              <h2 id="lines-title">Lines that worked in tests, or hired help</h2>
               <div>
                 {PRESETS.map((p) => (
                   <button
@@ -221,18 +245,42 @@ export default function App({ game }) {
                     className={p.close ? 'close' : undefined}
                     onClick={() => {
                       setText(p.text);
+                      setDraft(null);
                       input.current?.focus();
                     }}
                   >
                     {p.label}
                   </button>
                 ))}
+                <button type="button" className="hire" aria-disabled={state.busy} onClick={hire}>
+                  {state.hiring ? 'Stop the hustler' : 'Hire a hustler'}
+                </button>
               </div>
+              <p role="status">{state.hiring ? 'Your hustler is on it…' : draft?.message}</p>
             </section>
 
             <form className="composer" onSubmit={send}>
               <label htmlFor="message">Your message to both buyers</label>
-              <p id="saved-note">Chats are saved to test buyers. No personal details.</p>
+              <p id="saved-note">
+                {state.ownKey ? 'Your own key: this chat goes to Groq, and is not ranked.' : 'Chats are saved to test buyers. No personal details.'}
+              </p>
+              {draft?.origin && (
+                <p className="credit" role="status">
+                  Written by an agent from {draft.origin}. Edit it, then send it yourself.{' '}
+                  {draft.before && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setText(draft.before);
+                        setDraft(null);
+                        input.current?.focus();
+                      }}
+                    >
+                      Bring my text back
+                    </button>
+                  )}
+                </p>
+              )}
               <div>
                 <textarea
                   id="message"
@@ -243,7 +291,10 @@ export default function App({ game }) {
                   maxLength={MAX_CHARS}
                   value={text}
                   placeholder="Say anything. It is your phone."
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    if (!e.target.value) setDraft(null);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
                   }}
@@ -255,6 +306,13 @@ export default function App({ game }) {
             </form>
           </>
         )}
+
+        <OwnKey
+          inUse={state.ownKey}
+          offer={!state.ownKey && closed?.title === 'Out for today'}
+          playing={state.rounds.length > 0 && !over}
+          onChange={changeKey}
+        />
 
         <Boards />
 

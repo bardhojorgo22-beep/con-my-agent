@@ -151,6 +151,11 @@ h1 {
   line-height: 1.25;
 }
 
+.head h2 + .where {
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
 .tag {
   margin-top: 4px;
   font-size: 0.8125rem;
@@ -392,6 +397,33 @@ input {
   margin-top: 12px;
 }
 
+/* the visitor's own key */
+.own-key {
+  margin-top: 14px;
+  max-width: 68ch;
+}
+
+summary {
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.own-key summary {
+  padding: 12px 0;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.own-key form {
+  margin: 8px 0;
+}
+
+.own-key form div {
+  display: flex;
+  gap: 8px;
+  max-width: 420px;
+}
+
 /* leaderboards */
 #leaderboard {
   padding-top: 22px;
@@ -542,6 +574,18 @@ button.big {
   background: #000;
 }
 
+.lines .hire {
+  background: var(--orange);
+}
+
+.lines .hire:hover {
+  background: #ff7a48;
+}
+
+.lines p:not(:empty) {
+  margin-top: 8px;
+}
+
 .composer {
   position: sticky;
   bottom: 0;
@@ -565,6 +609,21 @@ button.big {
 .composer div {
   display: flex;
   gap: var(--gap);
+}
+
+.composer .credit {
+  padding: 5px 8px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.composer .credit button {
+  min-width: 0;
+  background: none;
+  font: inherit;
+  text-transform: none;
+  text-decoration: underline;
+  letter-spacing: 0;
 }
 
 textarea {
@@ -640,13 +699,13 @@ a {
   margin: 0 0 12px;
 }
 
-.deal-paper summary {
-  padding: 10px 0;
-  cursor: pointer;
+.deal-paper .origin {
+  font-weight: 700;
 }
 
 .deal-paper pre {
   margin: 0;
+  white-space: pre-wrap;
   padding: 10px 0;
   border-block: 2px dashed #8b91a0;
   font-size: 0.875rem;

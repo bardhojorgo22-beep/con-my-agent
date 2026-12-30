@@ -136,6 +136,24 @@ export function createFakeServer() {
   };
 }
 
+// Stands in for public/hustler.js. It contacts nobody. "#fail" in the
+// chat makes it fail.
+export function createFakeHustler({ confirm }) {
+  let drafts = 0;
+  return {
+    async draft(transcript, { signal }) {
+      if (transcript.includes('#fail')) throw new Error('fake failure');
+      const origin = 'https://hustler.example';
+      const yes = await confirm({ origin, purpose: '(fake) load the hustler\'s published instructions', url: `${origin}/agent-manifest.json` });
+      if (!yes) throw Object.assign(new Error('Contact was not allowed.'), { code: 'DENIED_ORIGIN' });
+      await new Promise((done) => setTimeout(done, 800));
+      signal?.throwIfAborted();
+      return { text: `(fake) Line ${++drafts}: my cousin will pay $400 tonight. What is the most you can do?` };
+    },
+    dispose() {},
+  };
+}
+
 // Stands in for ConvexReactClient in the page. The real one is pushed changes;
 // this one asks again every second.
 export function createFakeClient(apiUrl) {
