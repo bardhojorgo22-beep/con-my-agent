@@ -1,0 +1,1 @@
+Create a file named DEVLOG.md in this folder containing a heading '# Dev log' and one line saying that Entire was enabled for this project today, 2026-12-30. Do not read any other file. Then run exactly: git add DEVLOG.md  and then: git commit -m 'Start dev log'
