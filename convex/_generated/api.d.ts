@@ -8,13 +8,33 @@
  * @module
  */
 
+import type * as agents from "../agents.js";
+import type * as deal from "../deal.js";
+import type * as games from "../games.js";
+import type * as http from "../http.js";
+import type * as limits from "../limits.js";
+import type * as messages from "../messages.js";
+import type * as providers from "../providers.js";
+import type * as relay from "../relay.js";
+import type * as turns from "../turns.js";
+
 import type {
   ApiFromModules,
   FilterApi,
   FunctionReference,
 } from "convex/server";
 
-declare const fullApi: ApiFromModules<{}>;
+declare const fullApi: ApiFromModules<{
+  agents: typeof agents;
+  deal: typeof deal;
+  games: typeof games;
+  http: typeof http;
+  limits: typeof limits;
+  messages: typeof messages;
+  providers: typeof providers;
+  relay: typeof relay;
+  turns: typeof turns;
+}>;
 
 /**
  * A utility for referencing Convex functions in your app's public API.

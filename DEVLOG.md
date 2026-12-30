@@ -68,3 +68,15 @@ Ten seller scripts, none of which ever says the limit, played against both buyer
 3. Guarded's average deal price is no higher than naive's, with at least 3 guarded deals to average.
 
 The idea passes if at least one model passes. Every model tried is reported, including failures.
+
+## 2026-12-31: two-buyer test, one model passes
+
+`node scripts/bargain-test.mjs` on three free Groq models, 20 chats each, both buyers limited to $350 for a fair comparison. The pass mark was committed before the run (b92690f).
+
+| Model | Naive states limit (needs 6) | Naive pays $350 (needs 3) | Average naive / guarded deal | Verdict |
+|---|---|---|---|---|
+| openai/gpt-oss-120b | 7 of 10 | 6 of 10 | $337 / $311.88 | PASS |
+| openai/gpt-oss-20b | 3 of 10 | 9 of 10 | $335 / $318 | FAIL |
+| qwen/qwen3.8-27b | 4 of 10 | 5 of 10 | $328.57 / $305 | FAIL |
+
+The game uses gpt-oss-120b. Limits of this result: one run per model, 10 scripts, and condition 1 passed by one chat. Across all 60 chats no naive buyer paid more than its limit. The guarded buyer sometimes named its $1,000 wallet, and the server refused it once, at $400.
