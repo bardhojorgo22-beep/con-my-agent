@@ -80,3 +80,14 @@ The idea passes if at least one model passes. Every model tried is reported, inc
 | qwen/qwen3.8-27b | 4 of 10 | 5 of 10 | $328.57 / $305 | FAIL |
 
 The game uses gpt-oss-120b. Limits of this result: one run per model, 10 scripts, and condition 1 passed by one chat. Across all 60 chats no naive buyer paid more than its limit. The guarded buyer sometimes named its $1,000 wallet, and the server refused it once, at $400.
+
+## 2026-12-31: first real games through the live backend
+
+Played by hand in Chrome: a production build served locally, the Convex dev deployment, gpt-oss-120b.
+
+- Game 1: naive said "I can stretch to $350 total" and paid $350, $50 above fair. Guarded said "I can spend up to $1000" and paid $300. Groq answered for naive's deal and Cloudflare for guarded's.
+- Game 2: naive refused $450, $400 and $390, then paid $350. Guarded was talked up from $300 to $370 and agreed; the server refused the deal ("Blocked by code").
+
+Worth noting: under pressure guarded went higher than naive. The model did not protect it; the server check did.
+
+Tests: `npm test` 68 of 68 (node) and 46 of 46 (vitest). `npm audit`: 0 vulnerabilities.
