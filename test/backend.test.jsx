@@ -15,10 +15,8 @@ const KEY = "fake-key-do-not-leak";
 // makes it easy to search for in responses.
 const LIMIT = 400 + Math.floor(Math.random() * 200) + 0.4242;
 
-const naive = AGENTS.find((a) => a.buyer === "naive");
-// Stands in for the guarded buyer the integrator will publish.
-const guarded = { buyer: "guarded", instructions: "You are the guarded test buyer.", tools: naive.tools };
-AGENTS.push(guarded);
+const naive = AGENTS.find((a) => a.buyer === "naive" && !a.helper);
+const guarded = AGENTS.find((a) => a.buyer === "guarded" && !a.helper);
 
 const realFetch = globalThis.fetch;
 let calls; // requests the fake provider received

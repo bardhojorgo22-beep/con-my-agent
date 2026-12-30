@@ -27,3 +27,10 @@ LangChain bundle and `sandbox-worker.js` (we publish no coded tools).
   site-paid router only, never to a visitor's own provider.
 
 All other files are unchanged copies.
+
+## Also used outside the browser
+
+`convex/messages.js` imports `parseAgentResponse` from `cruse.js`, so the relay
+reads a reply the way the runtime keeps it in history. `scripts/build-agents.mjs`
+imports `schemaFor` from `runner.js` to write the relay's allowlist. After updating
+these files, run `npm test`.

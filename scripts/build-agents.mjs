@@ -2,7 +2,8 @@
 //
 //   node scripts/build-agents.mjs
 //       Rewrite the generated files in public/ (commit them). They keep the
-//       placeholders __CONVEX_SITE_URL__ and __LLM_MODEL__.
+//       placeholders __CONVEX_SITE_URL__ and __LLM_MODEL__. Also rewrites
+//       convex/published.json, the relay's allowlist, from those files.
 //   node scripts/build-agents.mjs --dist
 //       Write the deployable site to dist/: public/ plus the vendored runtime,
 //       with the placeholders filled from CONVEX_SITE_URL and LLM_MODEL.
@@ -12,6 +13,7 @@
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { schemaFor } from '../vendor/nsdeploy-runtime/runner.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const publicDir = join(root, 'public');
@@ -137,6 +139,37 @@ export function generate() {
   return files;
 }
 
+// The relay's allowlist, read back from the published network files: every agent
+// that calls a model, with its instructions and tools as the runtime sends them.
+export function allowlist(files = generate()) {
+  const action = JSON.parse(files['close-deal-tool.js'].match(/CLOSE_DEAL = ([\s\S]*);\n$/)[1]);
+  const entries = [];
+  for (const { name } of JSON.parse(files['agent-manifest.json']).networks) {
+    const network = JSON.parse(files[`${name}.network.json`]);
+    const agents = new Map(network.tools.map((a) => [a.name, a]));
+    // A website_* toolbox agent takes its description and schema from the site action.
+    const toolSchema = (ref) => {
+      const { toolbox, function: fn } = agents.get(ref);
+      if (!toolbox) return schemaFor(ref, fn);
+      if (toolbox !== `website_${action.name}`) throw new Error(`unknown site action ${toolbox}`);
+      return schemaFor(ref, action);
+    };
+    for (const entry of network.tools.filter((a) => a.instructions)) {
+      const instructions = entry.instructions.trim();
+      if (/__[A-Z_]+__|\{\{/.test(instructions)) throw new Error(`unfilled placeholder in ${name}`);
+      entries.push({
+        buyer: name.replace(/_buyer$/, ''),
+        agent: entry.name,
+        // Only the front agent talks to the visitor; the others are its helpers.
+        helper: entry.name !== 'buyer',
+        instructions,
+        tools: (entry.tools ?? []).map(toolSchema),
+      });
+    }
+  }
+  return toText(entries);
+}
+
 export function buildDist({ outDir, siteUrl, model = DEFAULT_MODEL }) {
   const url = new URL(siteUrl ?? '');
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
@@ -159,7 +192,9 @@ export function buildDist({ outDir, siteUrl, model = DEFAULT_MODEL }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const files = generate();
   for (const [name, text] of Object.entries(files)) writeFileSync(join(publicDir, name), text);
+  writeFileSync(join(root, 'convex', 'published.json'), allowlist(files));
   console.log(`public/: wrote ${Object.keys(files).join(', ')}`);
+  console.log('convex/: wrote published.json');
   if (process.argv.includes('--dist')) {
     const { CONVEX_SITE_URL, LLM_MODEL } = process.env;
     if (!CONVEX_SITE_URL) {

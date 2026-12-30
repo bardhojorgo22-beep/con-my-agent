@@ -4,8 +4,12 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.15"
+  },
   "scripts": {
-    "test": "node --test && vitest run test/backend"
+    "build": "node scripts/build-agents.mjs --dist",
+    "test": "node --test && vitest run test/backend.test.jsx"
   },
   "dependencies": {
     "convex": "^1.52.0"
@@ -13,6 +17,9 @@
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",
     "convex-test": "^0.0.76",
-    "vitest": "^3.2.7"
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "ws": "^8.23.2"
   }
 }

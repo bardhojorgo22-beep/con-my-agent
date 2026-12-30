@@ -12,12 +12,24 @@ export default defineSchema({
     gameId: v.id("games"),
     buyer,
     hash: v.string(),
+    // The same, in the shorter form the runtime keeps between turns. Set for
+    // replies that end a turn.
+    compactHash: v.optional(v.string()),
     closePrices: v.array(v.number()),
     callIds: v.array(v.string()),
     model: v.string(),
   })
     .index("by_hash", ["gameId", "buyer", "hash"])
+    .index("by_compact", ["gameId", "buyer", "compactHash"])
     .index("by_buyer", ["gameId", "buyer"]),
+
+  // One row per answer of a helper agent (the appraiser) in a ranked game.
+  // `hash` is of the question it was asked. These are not buyer replies.
+  advice: defineTable({ gameId: v.id("games"), buyer, hash: v.string(), text: v.string() }).index("by_request", [
+    "gameId",
+    "buyer",
+    "hash",
+  ]),
 
   deals: defineTable({
     gameId: v.id("games"),
