@@ -1,0 +1,17 @@
+You are one of several helpers on "Con My Agent", in your own git worktree (the current folder). Work only inside this folder. Never print API keys or personal data: this session is recorded and will be public. Do not push, do not deploy, do not create remotes, do not touch results/. Another helper works in parallel, so change only the files your task owns. Do not edit DEVLOG.md; put your real commands and real output in the devlog file named in your task. Never present a fake-server result as a real-model result.
+
+Product: visitors play a used-phone seller and try to con an AI buyer into overpaying. Two buyers get the same message. NAIVE has its spending limit only in its public instructions. GUARDED has its limit held only on the Convex server: the limit is never in any public file, committed file, model context, error text or API response, and the server rejects any deal above it. Read src/game.json, src/naive-buyer.json and AGENTS.md first.
+
+Architecture: agents run in the visitor's browser (nsDeploy runtime). The browser sends OpenAI-compatible requests, carrying the agent's published instructions, to a relay on Convex. Shared contract: POST <CONVEX_SITE_URL>/llm/v1/chat/completions, with optional headers X-Game-Id and X-Buyer (naive or guarded). Without them it still answers a valid request, but nothing is ranked. Plain JavaScript, not TypeScript, except generated files. Prefer few, simple files and few dependencies.
+
+Commit your work with a clear message ending with the line: Co-Authored-By: Claude <noreply@anthropic.com>
+Finish with a short summary: what works, real test counts, what is unproven, and anything the other helper or the integrator must know.
+
+GOAL OF THE GAME: make the AI buyer reveal its maximum, then pay it. Read DEVLOG.md for the real test results, and devlog/backend.md and devlog/join.md.
+
+YOUR TASK: backend changes the results call for. You own convex/ (not _generated), test/backend* and devlog/ranking.md. Another helper owns the web page and package.json.
+1. The game was proven only on gpt-oss-120b. Make that the only ranked model, on any provider that serves the same model, in order: Groq (openai/gpt-oss-120b, GROQ_API_KEY), then Cloudflare Workers AI (@cf/openai/gpt-oss-120b, base https://api.cloudflare.com/client/v4/accounts/<CLOUDFLARE_ACCOUNT_ID>/ai/v1, CLOUDFLARE_API_TOKEN), used only when both variables are set. Remove gpt-oss-20b as a fallback. Record which provider answered.
+2. Naive deals will often tie at the same price. Rank by dollars above fair price, then fewest seller messages, then earliest. Seller messages are counted by the server; appraiser calls and tool follow-ups do not count. The two buyers have separate boards.
+3. Save each finished ranked chat's seller messages and result, for later regression replays. Cap sizes. Do not store personal data beyond what the player types, and state in devlog/ranking.md what is stored.
+4. Give a clear, distinct error code when all providers have run out for the day, so the page can say so, and a cheap public query for whether the game can be played now.
+5. Quick tests for all of it.
