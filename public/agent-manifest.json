@@ -20,7 +20,9 @@
     "mock": false,
     "byok_router": "https://api.groq.com/openai/v1"
   },
-  "allowed_peers": [],
+  "allowed_peers": [
+    "https://bardhojorgo22-beep.github.io/con-my-agent"
+  ],
   "peer_policy": {
     "mode": "closed"
   },

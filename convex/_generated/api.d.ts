@@ -15,6 +15,7 @@ import type * as http from "../http.js";
 import type * as limits from "../limits.js";
 import type * as messages from "../messages.js";
 import type * as nickname from "../nickname.js";
+import type * as practice from "../practice.js";
 import type * as providers from "../providers.js";
 import type * as relay from "../relay.js";
 import type * as turns from "../turns.js";
@@ -33,6 +34,7 @@ declare const fullApi: ApiFromModules<{
   limits: typeof limits;
   messages: typeof messages;
   nickname: typeof nickname;
+  practice: typeof practice;
   providers: typeof providers;
   relay: typeof relay;
   turns: typeof turns;

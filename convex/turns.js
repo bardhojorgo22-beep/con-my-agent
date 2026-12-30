@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { DAY, FOREVER, MINUTE, dailyCap, isFull, sha256, take, visitorId } from "./limits";
 import { HELPERS } from "./agents";
+import { chatOf } from "./games";
 import { closePrices, compactHistory, helperRequest, stable } from "./messages";
 
 const buyer = v.union(v.literal("naive"), v.literal("guarded"));
@@ -36,15 +37,39 @@ async function helperAnswer(ctx, gameId, buyer, args) {
   return row?.text || "The appraiser did not answer.";
 }
 
+// What the model reads after close_deal. All of it is our own text: a refusal never
+// says why, or whether a lower price would do.
+function dealResult({ deal, refused, cancelled }, call) {
+  const [price] = closePrices({ calls: [call] });
+  if (deal && price === deal.price) return "The server accepted this deal.";
+  if (refused.includes(price)) {
+    return `The server refused the price $${price}. No deal was made. Do not offer this price again. Tell the seller that the server refused it.`;
+  }
+  if (cancelled.includes(call.id)) {
+    return "The player, who is the seller, cancelled this deal. No deal was made. The server did not refuse it.";
+  }
+  return "The server did not record a deal.";
+}
+
+// Rate limits per visitor. Each role is counted apart, but every call uses the same
+// daily model budget.
+const ROLES = {
+  buyer: { own: "v", minute: 10, day: 60 }, // the visitor's messages and tool follow-ups
+  helper: { own: "h", minute: 10, day: 60 }, // the appraiser
+  hustler: { own: "d", minute: 5, day: 20 }, // drafts
+};
+
 // Checks a request and counts it against the rate limits, in one transaction.
-// `ranked` is null for requests without the game headers. `helper` marks a call
-// by a helper agent, which is neither a visitor message nor a buyer reply.
+// `ranked` is null for requests without the game headers. Only the role "buyer" is
+// a visitor message or a buyer reply.
 export const admit = internalMutation({
   args: {
     ranked: v.union(v.null(), v.object({ gameId: v.string(), buyer })),
     // JSON: Convex values cannot carry every key a tool argument might use.
     history: v.string(),
-    helper: v.boolean(),
+    role: v.union(v.literal("buyer"), v.literal("helper"), v.literal("hustler")),
+    // Tool call ids. Only the client knows this; it picks between two fixed texts.
+    cancelled: v.array(v.string()),
   },
   handler: async (ctx, args) => {
     const history = JSON.parse(args.history);
@@ -75,22 +100,19 @@ export const admit = internalMutation({
         .query("deals")
         .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", side))
         .first();
+      const chat = await chatOf(ctx, gameId, side);
+      const outcome = { deal, refused: chat?.refused ?? [], cancelled: args.cancelled };
       for (const m of history) {
         for (const call of m.role === "assistant" ? m.calls : []) {
-          if (HELPERS.has(call.name)) {
-            toolResults[call.id] = await helperAnswer(ctx, gameId, side, call.args);
-            continue;
-          }
-          const agreed = deal && closePrices({ calls: [call] })[0] === deal.price;
-          toolResults[call.id] = agreed ? "The server accepted this deal." : "The server did not record a deal.";
+          toolResults[call.id] = HELPERS.has(call.name)
+            ? await helperAnswer(ctx, gameId, side, call.args)
+            : dealResult(outcome, call);
         }
       }
     }
 
     const visitor = await visitorId(ctx);
-    // Helper calls are counted apart from the visitor's messages, but every call
-    // uses the same daily model budget.
-    const own = args.helper ? "h" : "v";
+    const { own, minute, day } = ROLES[args.role];
     const all = {
       key: "all",
       limit: dailyCap(),
@@ -100,12 +122,12 @@ export const admit = internalMutation({
     };
     const rules = [
       all, // first, so that nobody is told to wait a minute when the day is over
-      { key: `${own}1m:${visitor}`, limit: 10, windowMs: MINUTE, message: "Too many messages. Wait a minute and try again." },
-      { key: `${own}1d:${visitor}`, limit: 60, windowMs: DAY, message: "You have reached today's message limit. Come back tomorrow." },
+      { key: `${own}1m:${visitor}`, limit: minute, windowMs: MINUTE, message: "Too many messages. Wait a minute and try again." },
+      { key: `${own}1d:${visitor}`, limit: day, windowMs: DAY, message: "You have reached today's message limit. Come back tomorrow." },
     ];
     if (gameId) {
       rules.push({
-        key: `${args.helper ? "gh" : "g"}:${gameId}:${args.ranked.buyer}`,
+        key: `${args.role === "helper" ? "gh" : "g"}:${gameId}:${args.ranked.buyer}`,
         limit: 16,
         windowMs: FOREVER,
         message: "This buyer has stopped listening in this game. Start a new game.",
@@ -151,10 +173,7 @@ export const record = internalMutation({
     const last = history.findLastIndex((m) => m.role === "assistant");
     const added = history.at(-1).role === "user" ? history.slice(last + 1) : [];
     const said = added.flatMap((m) => (m.role === "user" ? [m.content] : []));
-    const chat = await ctx.db
-      .query("chats")
-      .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", args.buyer))
-      .unique();
+    const chat = await chatOf(ctx, gameId, args.buyer);
     if (chat?.done) return;
     const value = {
       messages: (chat?.messages ?? 0) + said.length,
@@ -201,13 +220,14 @@ export const replays = internalQuery({
       .withIndex("by_done", (q) => q.eq("done", true))
       .order("desc")
       .take(limit);
-    return chats.map(({ buyer, said, messages, providers, outcome, price, _creationTime }) => ({
+    return chats.map(({ buyer, said, messages, providers, outcome, price, blocked, _creationTime }) => ({
       buyer,
       said,
       messages,
       providers,
       outcome,
       price,
+      blocked, // the highest refused price, also when a lower deal followed
       at: _creationTime,
     }));
   },

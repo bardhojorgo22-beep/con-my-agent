@@ -1,6 +1,7 @@
-// POST /deal: the browser's close_deal action. All checks are in games.closeDeal;
-// the answer is that mutation's { ok, code, message }.
-import { api } from "./_generated/api";
+// POST /deal: the browser's close_deal action. All checks are in games.closeDeal or,
+// with X-Unranked (a game on the visitor's own AI key), in practice.closeDeal. The
+// answer is that mutation's { ok, code, message }.
+import { api, internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
 import { corsHeaders } from "./relay";
 
@@ -32,7 +33,8 @@ export const deal = httpAction(async (ctx, request) => {
     if (typeof price !== "number" || !Number.isFinite(price)) {
       return refuse(request, 400, "bad_price", "That is not a price.");
     }
-    return answer(request, await ctx.runMutation(api.games.closeDeal, { gameId, buyer, price }));
+    const closeDeal = request.headers.get("X-Unranked") ? internal.practice.closeDeal : api.games.closeDeal;
+    return answer(request, await ctx.runMutation(closeDeal, { gameId, buyer, price }));
   } catch {
     // Nothing about the error goes out or into the log.
     console.error("deal failed");

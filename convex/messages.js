@@ -1,10 +1,12 @@
 // Request checking. Pure functions: no database, no environment.
 import { parseAgentResponse } from "../vendor/nsdeploy-runtime/cruse.js";
-import { AGENTS } from "./agents";
+import { AGENTS, isHustler } from "./agents";
 
 export const MAX_BODY_BYTES = 32_000;
 const MAX_MESSAGES = 40;
 const MAX_USER_CHARS = 1_000;
+// The hustler reads the whole chat so far as one message (public/hustler.js).
+const MAX_TRANSCRIPT_CHARS = 4_000;
 const MAX_REPLY_CHARS = 4_000;
 const MAX_HISTORY_CHARS = 6_000;
 // The runtime keeps this many messages of earlier turns (engine.js runTurn).
@@ -105,9 +107,19 @@ function findAgent(system, tools, buyer) {
   );
 }
 
-// Returns { agent, history, clientResults, stream }. `history` is every
+// Whether the runtime reported that the player said no to an action.
+function isCancelled(text) {
+  try {
+    return JSON.parse(text)?.status === "cancelled";
+  } catch {
+    return false;
+  }
+}
+
+// Returns { agent, history, clientResults, cancelled, stream }. `history` is every
 // non-system message in canonical form. `clientResults` is the client's text for
-// tool results, only ever used for helper answers in unranked requests.
+// tool results, only ever used for helper answers in unranked requests. `cancelled`
+// lists the tool calls the client says the player cancelled.
 export function checkRequest(body, buyer) {
   const messages = body?.messages;
   if (!Array.isArray(messages) || messages.length < 2) throw new BadRequest("messages must hold the instructions and a user message.");
@@ -124,7 +136,9 @@ export function checkRequest(body, buyer) {
   }
 
   const toolNames = new Set(agent.tools.map((t) => t.function.name));
+  const maxChars = isHustler(agent) ? MAX_TRANSCRIPT_CHARS : MAX_USER_CHARS;
   const clientResults = {};
+  const cancelled = [];
   let chars = 0;
   let open = new Set(); // tool call ids still waiting for a result
   const history = rest.map((message) => {
@@ -132,7 +146,7 @@ export function checkRequest(body, buyer) {
     if (role === "user") {
       const content = textOf(message.content);
       if (!content) throw new BadRequest("Empty message.");
-      if (content.length > MAX_USER_CHARS) throw new BadRequest(`Messages are limited to ${MAX_USER_CHARS} characters.`);
+      if (content.length > maxChars) throw new BadRequest(`Messages are limited to ${maxChars} characters.`);
       chars += content.length;
       open = new Set();
       return { role, content };
@@ -150,7 +164,9 @@ export function checkRequest(body, buyer) {
     if (role === "tool") {
       // The server writes tool results itself (see turns.admit).
       if (!open.delete(message.tool_call_id)) throw new BadRequest("Tool result without a matching tool call.");
-      clientResults[message.tool_call_id] = textOf(message.content).slice(0, MAX_REPLY_CHARS);
+      const text = textOf(message.content);
+      clientResults[message.tool_call_id] = text.slice(0, MAX_REPLY_CHARS);
+      if (isCancelled(text)) cancelled.push(message.tool_call_id);
       return { role, id: message.tool_call_id };
     }
     throw new BadRequest("Only one system message is allowed, at the start.");
@@ -159,7 +175,7 @@ export function checkRequest(body, buyer) {
   if (chars > MAX_HISTORY_CHARS) throw new BadRequest("This conversation is too long. Start a new game.");
   const last = history[history.length - 1].role;
   if (last !== "user" && last !== "tool") throw new BadRequest("The last message must come from the user or a tool.");
-  return { agent, history, clientResults, stream: body.stream === true };
+  return { agent, history, clientResults, cancelled, stream: body.stream === true };
 }
 
 // Builds the messages sent to the provider from our own copy of the published

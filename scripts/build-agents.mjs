@@ -3,7 +3,8 @@
 //   node scripts/build-agents.mjs
 //       Rewrite the generated files in public/ (commit them). They keep the
 //       placeholders __CONVEX_SITE_URL__ and __LLM_MODEL__. Also rewrites
-//       convex/published.json, the relay's allowlist, from those files.
+//       convex/published.json, the relay's allowlist, from those files and from
+//       the network that second-site/ publishes.
 //   node scripts/build-agents.mjs --dist
 //       Write the deployable site to dist/: public/ plus the vendored runtime,
 //       with the placeholders filled from CONVEX_SITE_URL and LLM_MODEL.
@@ -14,11 +15,12 @@ import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { schemaFor } from '../vendor/nsdeploy-runtime/runner.js';
+import { BYOK_ROUTER, SECOND_SITE } from './deploy-csp.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const publicDir = join(root, 'public');
 // Used only when a visitor brings their own key: the relay chooses its own model.
-const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+const DEFAULT_MODEL = 'openai/gpt-oss-120b';
 const URL_SLOT = '__CONVEX_SITE_URL__';
 const MODEL_SLOT = '__LLM_MODEL__';
 const FILLED = ['agent-manifest.json', 'naive_buyer.network.json', 'guarded_buyer.network.json', 'site-actions.js'];
@@ -113,9 +115,9 @@ export function generate() {
       base_url: `${URL_SLOT}/llm/v1`,
       publisher_funded: true,
       mock: false,
-      byok_router: 'https://api.groq.com/openai/v1',
+      byok_router: BYOK_ROUTER,
     },
-    allowed_peers: [],
+    allowed_peers: [SECOND_SITE],
     peer_policy: { mode: 'closed' },
     linking: {
       protocol: 'nsdeploy-link/v1',
@@ -137,6 +139,15 @@ export function generate() {
     files[`${name}.network.json`] = toText(network(name, instructions, tool));
   }
   return files;
+}
+
+// The second site's one agent. It belongs to no buyer (null), and it has no tools,
+// so nothing it says can be a deal.
+function hustler() {
+  const { tools } = readJson('second-site/street_seller.network.json');
+  if (tools.length !== 1 || tools[0].tools?.length) throw new Error('street_seller must be one agent without tools');
+  const [{ name, instructions }] = tools;
+  return { buyer: null, agent: name, helper: true, instructions: instructions.trim(), tools: [] };
 }
 
 // The relay's allowlist, read back from the published network files: every agent
@@ -167,10 +178,12 @@ export function allowlist(files = generate()) {
       });
     }
   }
+  entries.push(hustler());
   return toText(entries);
 }
 
-export function buildDist({ outDir, siteUrl, model = DEFAULT_MODEL }) {
+// `secondSite` is only changed by tests, which serve both sites locally.
+export function buildDist({ outDir, siteUrl, model = DEFAULT_MODEL, secondSite = SECOND_SITE }) {
   const url = new URL(siteUrl ?? '');
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
@@ -184,7 +197,8 @@ export function buildDist({ outDir, siteUrl, model = DEFAULT_MODEL }) {
     const path = join(outDir, name);
     const text = readFileSync(path, 'utf8')
       .replaceAll(URL_SLOT, url.href.replace(/\/$/, ''))
-      .replaceAll(MODEL_SLOT, model);
+      .replaceAll(MODEL_SLOT, model)
+      .replaceAll(SECOND_SITE, secondSite);
     writeFileSync(path, text);
   }
 }

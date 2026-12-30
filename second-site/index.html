@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+    <title>Street Seller</title>
+    <style>
+      body { max-width: 38rem; margin: 3rem auto; padding: 0 1rem; font: 1rem/1.6 system-ui, sans-serif; color: #1d1d1f; background: #fff; }
+      a { color: #0b57d0; }
+      @media (prefers-color-scheme: dark) { body { color: #eee; background: #161618; } a { color: #8ab4f8; } }
+    </style>
+  </head>
+  <body>
+    <h1>Street Seller</h1>
+    <p>
+      This page is part of
+      <a href="https://github.com/bardhojorgo22-beep/con-my-agent">Con My Agent</a>, a game in which you sell a used
+      phone to AI buyers. The same people made both sites.
+    </p>
+    <p>
+      It publishes one AI agent, <strong>street_seller</strong>, which drafts the seller's next line. It is on its own
+      address to show how a website can use an agent that another website publishes.
+    </p>
+    <h2>What happens when the game hires it</h2>
+    <ul>
+      <li>The game asks you first. Only then does your browser load the agent's files from here.</li>
+      <li>The agent runs in your browser, on the game's page, with the AI service the game uses.</li>
+      <li>This site runs no code and has no server of ours. It gets a request for the files below and nothing you typed. GitHub hosts it and sees such requests like any web host.</li>
+      <li>You get a draft. You can change it, and only you can send it.</li>
+    </ul>
+    <h2>The files</h2>
+    <ul>
+      <li><a href="./agent-manifest.json">agent-manifest.json</a></li>
+      <li><a href="./street_seller.network.json">street_seller.network.json</a>, with the agent's full instructions</li>
+      <li><a href="./links.json">links.json</a></li>
+    </ul>
+    <p>There is no chat on this page.</p>
+  </body>
+</html>

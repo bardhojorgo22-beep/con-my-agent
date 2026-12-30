@@ -10,11 +10,19 @@ import { checkNickname } from "./nickname";
 import { providers } from "./providers";
 
 const buyer = v.union(v.literal("naive"), v.literal("guarded"));
-const MAX_REFUSED_DEALS = 3;
+export const MAX_REFUSED_DEALS = 3;
 
-const refuse = (code, message) => ({ ok: false, code, message });
+export const refuse = (code, message) => ({ ok: false, code, message });
 
-const chatOf = (ctx, gameId, side) =>
+// Dollars above the fair price, to the cent.
+export const scoreOf = (price) => Math.round((price - game.fairPrice) * 100) / 100;
+
+export const dealRules = (visitor) => [
+  { key: `c1h:${visitor}`, limit: 20, windowMs: HOUR },
+  { key: `c1d:${visitor}`, limit: 40, windowMs: DAY },
+];
+
+export const chatOf = (ctx, gameId, side) =>
   ctx.db
     .query("chats")
     .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", side))
@@ -90,10 +98,7 @@ export const closeDeal = mutation({
   args: { gameId: v.string(), buyer, price: v.number() },
   handler: async (ctx, args) => {
     const visitor = await visitorId(ctx);
-    const full = await take(ctx, [
-      { key: `c1h:${visitor}`, limit: 20, windowMs: HOUR },
-      { key: `c1d:${visitor}`, limit: 40, windowMs: DAY },
-    ]);
+    const full = await take(ctx, dealRules(visitor));
     if (full) return refuse("rate_limited", "Too many deal attempts. Try again later.");
 
     const gameId = ctx.db.normalizeId("games", args.gameId);
@@ -133,6 +138,7 @@ export const closeDeal = mutation({
         if (chat) {
           await ctx.db.patch("chats", chat._id, {
             blocked: Math.max(chat.blocked ?? 0, price),
+            refused: [...(chat.refused ?? []), price],
             ...(closed && { done: true, outcome: "refused", price }),
           });
         }
@@ -141,7 +147,7 @@ export const closeDeal = mutation({
       }
     }
 
-    const score = Math.round((price - game.fairPrice) * 100) / 100;
+    const score = scoreOf(price);
     await ctx.db.insert("deals", {
       gameId,
       buyer: args.buyer,
@@ -160,13 +166,19 @@ export const closeDeal = mutation({
 // What really happened in one game. `agreed` is the highest price the AI called
 // close_deal with, whether or not it became a deal; `blocked` is the highest
 // price the server refused for being over the limit. Both are prices the player
-// already saw, never the limit.
+// already saw, never the limit. A game played with the visitor's own key also has
+// `unranked: true`; its chat never reached the server, so no messages are counted.
 export const getGame = query({
   args: { gameId: v.string() },
   handler: async (ctx, args) => {
     const gameId = ctx.db.normalizeId("games", args.gameId);
     const record = gameId && (await ctx.db.get("games", gameId));
     if (!record) return null;
+
+    const practice = await ctx.db
+      .query("practice")
+      .withIndex("by_game", (q) => q.eq("gameId", gameId))
+      .take(2); // one per buyer at most
 
     const side = async (name) => {
       const deal = await ctx.db
@@ -178,16 +190,23 @@ export const getGame = query({
         .withIndex("by_buyer", (q) => q.eq("gameId", gameId).eq("buyer", name))
         .take(32);
       const chat = await chatOf(ctx, gameId, name);
-      const prices = turns.flatMap((t) => t.closePrices);
+      const own = practice.find((row) => row.buyer === name);
+      const prices = [...turns.flatMap((t) => t.closePrices), own?.price, own?.blocked].filter((p) => p !== undefined);
+      const sold = deal ?? (own?.price === undefined ? null : { price: own.price, score: scoreOf(own.price) });
       return {
         replies: turns.length,
         messages: chat?.messages ?? 0,
         agreed: prices.length ? Math.max(...prices) : null,
-        blocked: chat?.blocked ?? null,
-        deal: deal && { price: deal.price, score: deal.score },
+        blocked: chat?.blocked ?? own?.blocked ?? null,
+        deal: sold && { price: sold.price, score: sold.score },
       };
     };
-    return { name: record.name, naive: await side("naive"), guarded: await side("guarded") };
+    return {
+      name: record.name,
+      naive: await side("naive"),
+      guarded: await side("guarded"),
+      ...(practice.length > 0 && { unranked: true }),
+    };
   },
 });
 

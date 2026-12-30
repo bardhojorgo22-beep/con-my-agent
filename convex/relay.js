@@ -1,7 +1,7 @@
 // POST /llm/v1/chat/completions: a checked, capped relay to the providers.
 import { internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
-import { HELPERS } from "./agents";
+import { HELPERS, isHustler } from "./agents";
 import { BadRequest, MAX_BODY_BYTES, canonicalReply, checkRequest, providerMessages } from "./messages";
 import { outUntil, providers } from "./providers";
 
@@ -139,12 +139,17 @@ export const completions = httpAction(async (ctx, request) => {
     } catch {
       return failure(request, 400, "bad_request", "The body must be JSON.");
     }
-    const { agent, history, clientResults, stream } = checkRequest(body, side);
+    const { agent, history, clientResults, cancelled, stream } = checkRequest(body, side);
 
     if (providers().length === 0) return failure(request, 503, "not_configured", "No model provider is configured.");
 
     const historyJson = JSON.stringify(history);
-    const admitted = await ctx.runMutation(internal.turns.admit, { ranked, history: historyJson, helper: agent.helper });
+    const admitted = await ctx.runMutation(internal.turns.admit, {
+      ranked,
+      history: historyJson,
+      role: isHustler(agent) ? "hustler" : agent.helper ? "helper" : "buyer",
+      cancelled,
+    });
     if (admitted.error) {
       const { status, code, message } = admitted.error;
       return failure(request, status, code, message);

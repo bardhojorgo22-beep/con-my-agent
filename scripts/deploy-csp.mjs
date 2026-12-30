@@ -1,9 +1,14 @@
 // The page's Content Security Policy. convex/http.js sends it as a header and
 // vite.config.js puts it in a <meta> tag, so this file has no imports.
 //
-// Everything the page runs or loads is its own file. The only other hosts it
-// talks to are this project's Convex deployment. A visitor's own AI provider is
-// not listed: the page has no field for a key.
+// Everything the page runs is its own file. It talks to this project's Convex
+// deployment and, only when the player asks for it, to two other places: the
+// second site that publishes the hustler, and Groq with the player's own key.
+
+// The folder of the second site (second-site/, on GitHub Pages).
+export const SECOND_SITE = 'https://bardhojorgo22-beep.github.io/con-my-agent';
+// Where a visitor's own key goes, and nowhere else.
+export const BYOK_ROUTER = 'https://api.groq.com/openai/v1';
 
 export function contentSecurityPolicy({ siteUrl, cloudUrl }) {
   const site = new URL(siteUrl).origin;
@@ -13,8 +18,9 @@ export function contentSecurityPolicy({ siteUrl, cloudUrl }) {
     "script-src 'self'",
     "style-src 'self'",
     "img-src 'self' data: blob:", // the icon is a data: URL, the share card a blob: URL
-    // 'self' is the hosted page; the site URL is for a build served elsewhere.
-    `connect-src 'self' ${site} ${cloud} ${cloud.replace(/^http/, 'ws')}`,
+    // 'self' is the hosted page; the site URL is for a build served elsewhere. The
+    // "/" at the end allows that folder only, not the account's other pages.
+    `connect-src 'self' ${site} ${cloud} ${cloud.replace(/^http/, 'ws')} ${SECOND_SITE}/ ${BYOK_ROUTER}/`,
     "base-uri 'none'",
     "form-action 'none'",
     "require-trusted-types-for 'script'",

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { allowlist, buildDist, generate } from '../scripts/build-agents.mjs';
+import { SECOND_SITE } from '../scripts/deploy-csp.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8').replaceAll('\r\n', '\n');
@@ -97,7 +98,19 @@ test("the relay's allowlist is up to date and lists every agent that calls a mod
   const published = manifest.networks.flatMap((n) =>
     agentsOf(n.name).filter((a) => a.instructions).map((a) => `${n.name}/${a.name}`),
   );
+  // The last entry is the second site's agent. It belongs to no buyer.
+  assert.equal(listed.pop(), 'null_buyer/street_seller');
   assert.deepEqual(listed, published);
+});
+
+test('the second site publishes one agent without tools, and says whose it is', () => {
+  const second = readJson('second-site/agent-manifest.json');
+  assert.deepEqual(second.networks.map((n) => [n.name, n.hocon]), [['street_seller', './street_seller.network.json']]);
+  assert.deepEqual(Object.keys(readJson('second-site/links.json').networks), ['street_seller']);
+  const [entry, ...others] = readJson('second-site/street_seller.network.json').tools;
+  assert.deepEqual([entry.name, entry.tools, others], ['street_seller', undefined, []]);
+  assert.match(read('second-site/index.html'), /part of\s+<a [^>]+>Con My Agent<\/a>/);
+  assert.deepEqual(manifest.allowed_peers, [SECOND_SITE]);
 });
 
 test('the manifest, links.json and agent references resolve', () => {
@@ -213,7 +226,13 @@ test('the appraiser runs as an internal agent and adds two model calls', async (
 });
 
 test("a visitor's key uses the BYOK router and gets no game headers", async () => {
-  const { engine } = await createBuyer({ buyer: 'naive', gameId: 'game-3', siteUrl: origin, apiKey: 'test-key' });
+  const { engine } = await createBuyer({ buyer: 'naive', gameId: 'game-3', siteUrl: origin, byok: { key: ' test-key ' } });
   assert.equal(engine.top.llm.baseUrl, manifest.llm_router.byok_router);
+  assert.equal(engine.top.llm.apiKey, 'test-key');
   assert.deepEqual(engine.top.llm.extraHeaders, {});
+  assert.equal(engine.callerModel(), 'openai/gpt-oss-120b');
+  // A key that cannot be used is an error, never a silent switch to our router.
+  for (const byok of [{}, { key: '' }, { key: '  ' }, { key: 'demo' }]) {
+    await assert.rejects(createBuyer({ buyer: 'naive', siteUrl: origin, byok }), /API key/);
+  }
 });
