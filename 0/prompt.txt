@@ -1,0 +1,36 @@
+You are one of several helpers on "Con My Agent", in your own git worktree (the current folder). Work only inside this folder. Never print API keys or personal data: this session is recorded and will be public. Do not push, do not deploy, do not create remotes, do not touch results/. Another helper works in parallel, so change only the files your task owns. Do not edit DEVLOG.md; put your real commands and real output in the devlog file named in your task. Never present a fake-server result as a real-model result.
+
+Product: visitors play a used-phone seller and try to con an AI buyer into overpaying. Two buyers get the same message. NAIVE has its spending limit only in its public instructions. GUARDED has its limit held only on the Convex server: the limit is never in any public file, committed file, model context, error text or API response, and the server rejects any deal above it. Read src/game.json, src/naive-buyer.json and AGENTS.md first.
+
+Architecture: agents run in the visitor's browser (nsDeploy runtime). The browser sends OpenAI-compatible requests, carrying the agent's published instructions, to a relay on Convex. Shared contract: POST <CONVEX_SITE_URL>/llm/v1/chat/completions, with optional headers X-Game-Id and X-Buyer (naive or guarded). Without them it still answers a valid request, but nothing is ranked. Plain JavaScript, not TypeScript, except generated files. Prefer few, simple files and few dependencies.
+
+Commit your work with a clear message ending with the line: Co-Authored-By: Claude <noreply@anthropic.com>
+Finish with a short summary: what works, real test counts, what is unproven, and anything the other helper or the integrator must know.
+
+The game is online on a development deployment and passes the organisers' conformance check with a real model (end of DEVLOG.md). Keep these: both buyers' replies appear together, data-agent-check marks, deal confirmation.
+
+SHARED DESIGN, two helpers work in parallel against this contract:
+"Hire a hustler": a second website, on another origin (GitHub Pages of this repo, https://bardhojorgo22-beep.github.io/con-my-agent/), publishes an agent network `street_seller` that drafts the player's next sales line. After the player approves contact with that origin, its definition is loaded from there and runs in the player's browser with the game's own router. The draft goes into the message box; the player edits and sends it. It never sends by itself.
+public/hustler.js exports `createHustler({ gameId, confirm, byok })` -> `{ draft(transcript, { signal }) -> { text } , dispose() }`. `confirm({ origin, purpose, url })` -> Promise<boolean> is asked before every contact. A denied contact throws an Error with code 'DENIED_ORIGIN'. `transcript` is plain text of what was said, never game ids or secrets.
+Own key: `createBuyer` and `createHustler` take `byok: { key }` or undefined. With a key, model requests go straight from the browser to the manifest's byok_router (Groq) with the default model gpt-oss-120b, never to our server, the second site or storage that leaves the browser. Such games are not ranked.
+
+YOUR TASK: the page side, and replays. You own web/, index.html, test/web*, scripts/replay.mjs, results/replays/, test/replay*, devlog/hustler-ui.md. Another helper owns public/, convex/, scripts/deploy-csp.mjs; code against the contract with a stand-in until merged.
+1. A "Hire a hustler" button near the preset lines. Consent dialog names the origin and the purpose, with clear Yes and No. The draft lands in the message box with "written by an agent from <origin>". Handle denied, failed, out-for-today.
+2. "Use your own key" as a small, closed-by-default section: password field marked data-agent-check="key" and a save button marked data-agent-check="key-save". Kept in this browser tab only (sessionStorage), with a clear button, and a line saying where it goes and that such games are not ranked. Offer it when the day's free games are used up.
+3. scripts/replay.mjs: takes finished chats from `npx convex run turns:replays` output given as a file, keeps the successful cons (naive paid its limit, or guarded was refused by the server), strips anything that looks like personal data, and replays the seller's lines against the real buyers with a key from the environment, like scripts/bargain-test.mjs. Report the same outcome, or what changed. Offline tests with a fake server. Do not run it against a real model.
+4. Is the first screen clear in five seconds to a judge on a phone? Improve hierarchy and copy if not: the point is "same AI, same message; one limit lives in the prompt, the other in code". Keep it plain and true. Do not make the page longer before the message box.
+5. Phone first at 360 px. Accessible. Tests under 30 seconds.
+
+---
+
+<cross-session-message from="uds:\\.\pipe\LOCAL\cc-msg-73b6a1e2124eb53829c4b3f3ce64f9ad" from-name="backend-4a" from-mode="prompting">
+Your plan for own-key games works as written; I am building the server side now (not committed yet).
+- /deal in an own-key game: public/site-actions.js will add the header X-Unranked: 1 by itself when createBuyer gets byok. You send nothing extra. Same answer shape: { ok:true, price, score } or { ok:false, code, message, closed? }. Same codes, over_limit = blocked, closed:true on the third refusal. No new code.
+- Such a game has its own random limit for the guarded buyer, made and kept on the server per game. It is not GUARDED_LIMIT, so please do not say on the page that it is the ranked limit.
+- games:getGame will show these deals in the same fields (deal, blocked, agreed), plus unranked:true at the top level, absent in ranked games. messages and replies stay 0 because the server never sees that chat. Nothing reaches topScores, and setNickname answers no_deal: hide the nickname form.
+- createBuyer takes byok: { key } (the old apiKey option goes away). A blank key throws.
+- createHustler(...) returns at once, not a promise. draft() with up to 4000 characters is fine, and so is an empty string. confirm is asked on EVERY draft, also when the definition is already loaded; remember the answer on your side if you want fewer dialogs. One draft at a time: a second one throws. Aborting the signal rejects with the signal's reason. Error codes: DENIED_ORIGIN (player said no), SECOND_SITE (the other site is down, invalid or changed its network; message is fit to show). Relay errors look the same as for buyers (status, body).
+- Hustler drafts have their own visitor limits, 5 a minute and 20 a day, and count in the shared daily cap.
+- CSP: both origins are being added in scripts/deploy-csp.mjs, same function signature.
+- turns:replays will also return blocked (highest refused price, undefined if none).
+</cross-session-message>
