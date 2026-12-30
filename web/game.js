@@ -2,6 +2,7 @@
 import { findTopPrice } from './top-price.js';
 
 export const BUYERS = ['naive', 'guarded'];
+export const MAX_CHARS = 1000; // the relay's limit for one message
 
 const isOut = (side) => Boolean(side.deal || side.out);
 export const isOver = (state) => state.finished || BUYERS.every((b) => isOut(state.buyers[b]));
@@ -9,10 +10,12 @@ export const isOver = (state) => state.finished || BUYERS.every((b) => isOut(sta
 // `top` is the latest price the buyer called its top price, `before` the last
 // different one.
 const newSide = () => ({ top: null, before: null, deal: null, blocked: 0, out: null });
-const newState = () => ({
+const newState = (ownKey = false) => ({
+  ownKey, // played with the visitor's own key: not ranked
   rounds: [], // { id, text, replies: { naive, guarded } }
   buyers: { naive: newSide(), guarded: newSide() },
   busy: false,
+  hiring: false, // a hustler is writing the next line
   notice: null, // { kind: 'limit' | 'down', code, message }
   finished: false, // the player stopped before both buyers were done
   result: null, // games:getGame, read when the game is over
@@ -55,8 +58,21 @@ export function watchDeals(siteUrl, onAnswer) {
   return () => (globalThis.fetch = inner);
 }
 
+// With the visitor's own key the answer comes from Groq. Its words are not shown:
+// they are written for developers and can name the account.
+function explainGroq(error) {
+  if (error.status === 401 || error.status === 403) return 'Groq did not accept your key. Check it under “Playing with your own key”.';
+  if (error.status === 429) return 'Your Groq key has reached a limit. Wait a minute and try again.';
+  if (error.code === 'LLM_NETWORK_ERROR' || error instanceof TypeError) return 'Groq could not be reached.';
+  if (error.name === 'TimeoutError') return 'The AI took too long to answer.';
+  return 'The AI did not answer.';
+}
+
+const NO_ANSWER = 'This buyer did not answer.';
+
 // What a failed message means for the player.
-export function explain(error) {
+export function explain(error, ownKey = false) {
+  if (ownKey) return { kind: 'error', message: explainGroq(error) };
   let relay = {};
   try {
     relay = JSON.parse(error.body).error ?? {};
@@ -74,16 +90,42 @@ export function explain(error) {
     return { kind: 'out', message: message || 'This chat cannot go on. Start a new game.' };
   }
   if (error.name === 'TimeoutError') return { kind: 'error', message: 'This buyer took too long to answer.' };
-  return { kind: 'error', message: message || 'This buyer did not answer.' };
+  return { kind: 'error', message: message || NO_ANSWER };
+}
+
+// What was said so far, for the hustler: plain text without ids or secrets. The
+// oldest lines go first when it gets long.
+const MAX_TRANSCRIPT = 4000;
+const SPEAKER = { naive: 'Naive buyer', guarded: 'Guarded buyer' };
+const HAPPENED = {
+  sold: 'bought the phone for',
+  blocked: 'was refused by the server at',
+  declined: 'was cancelled by the seller at',
+  refused: 'got no deal at',
+};
+export function transcriptOf(rounds) {
+  const lines = rounds.flatMap(({ text, replies }) => [
+    `Seller: ${text}`,
+    ...BUYERS.filter((b) => replies[b]).flatMap((b) => [
+      ...replies[b].events.map((e) => `(${SPEAKER[b]} ${HAPPENED[e.type]} $${e.price}.)`),
+      ...(replies[b].status === 'done' && replies[b].text ? [`${SPEAKER[b]}: ${replies[b].text}`] : []),
+    ]),
+  ]);
+  while (lines.length > 1 && lines.join('\n').length > MAX_TRANSCRIPT) lines.shift();
+  return lines.join('\n').slice(-MAX_TRANSCRIPT);
 }
 
 /**
  * siteUrl     the Convex site URL, without a slash at the end
  * loadBuyer   createBuyer from public/buyers.js
  * review      async (buyer, items) => boolean, asked before every deal
+ * loadHustler createHustler from public/hustler.js
+ * consent     async ({ origin, purpose, url }, signal) => boolean, asked before
+ *             every contact with another website
+ * ownKey      the visitor's own key, or ''. Never part of the state.
  */
-export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer, review }) {
-  let state = newState();
+export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer, review, loadHustler, consent, ownKey = '' }) {
+  let state = newState(Boolean(ownKey));
   let run = {}; // this game's private data; replaced by a new game
   let ids = 0;
   const listeners = new Set();
@@ -141,22 +183,32 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
   }
   const stopWatching = watchDeals(siteUrl, onDeal);
 
-  // Throws, or returns a notice when the server allows no new game.
+  const byok = () => (ownKey ? { key: ownKey } : undefined);
+
+  // Gets a game from the server. Throws, or returns a notice when it allows none.
+  async function begin(mine) {
+    if (mine.gameId) return null;
+    // Kept in memory only: it lets this page, and nobody else, name the game.
+    const secret = newSecret();
+    const started = await callConvex('mutation', 'games:startGame', { secret });
+    if (!started.ok) return { kind: 'limit', message: started.message };
+    mine.secret = secret;
+    mine.gameId = started.gameId;
+    return null;
+  }
+  // A message sent while a hustler is being hired must not start a second game.
+  const beginOnce = (mine) => (mine.beginning ??= begin(mine).finally(() => (mine.beginning = null)));
+
   async function start(mine) {
-    if (!mine.gameId) {
-      // Kept in memory only: it lets this page, and nobody else, name the game.
-      const secret = newSecret();
-      const started = await callConvex('mutation', 'games:startGame', { secret });
-      if (!started.ok) return { kind: 'limit', message: started.message };
-      mine.secret = secret;
-      mine.gameId = started.gameId;
-    }
+    const notice = await beginOnce(mine);
+    if (notice) return notice;
     if (!mine.sides) {
       const sides = await Promise.all(
         BUYERS.map((buyer) =>
           loadBuyer({
             buyer,
             gameId: mine.gameId,
+            byok: byok(),
             confirm: async (items) => {
               const yes = mine === run && (await review(buyer, items));
               if (!yes) addEvent(mine, buyer, { type: 'declined', price: items[0]?.arguments?.price });
@@ -184,7 +236,7 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
         if (top) setSide(mine, buyer, (s) => ({ top, before: s.top && s.top.price !== top.price ? s.top.price : s.before }));
       };
     } catch (error) {
-      const why = explain(error);
+      const why = explain(error, state.ownKey);
       return () => {
         if (why.kind === 'limit' || why.kind === 'down') update(mine, () => ({ notice: why }));
         if (why.kind === 'out') setSide(mine, buyer, (s) => ({ out: s.deal ? null : why.message }));
@@ -207,6 +259,7 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     const text = message.trim();
     if (!text || state.busy || isOver(state)) return false;
     const mine = run;
+    mine.hiring?.abort(); // the draft would answer an older chat
     const id = ++ids;
     const open = BUYERS.filter((b) => !isOut(state.buyers[b]));
     const replies = Object.fromEntries(open.map((b) => [b, { status: 'waiting', text: '', events: [] }]));
@@ -238,9 +291,74 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     if (mine === run) await loadResult();
   }
 
+  async function draft(mine, signal) {
+    const notice = await beginOnce(mine);
+    if (signal.aborted) return null;
+    if (notice) {
+      update(mine, () => ({ notice }));
+      return null;
+    }
+    if (!mine.hustler) {
+      const hustler = await loadHustler({
+        gameId: mine.gameId,
+        byok: byok(),
+        confirm: async (request) => {
+          const asking = mine.hiring?.signal;
+          if (!asking || asking.aborted || !(await consent(request, asking))) return false;
+          mine.hustlerOrigin = request.origin;
+          return true;
+        },
+      });
+      if (mine !== run) return hustler.dispose();
+      mine.hustler = hustler;
+    }
+    if (signal.aborted) return null;
+    const { text } = await mine.hustler.draft(transcriptOf(state.rounds), { signal });
+    const line = String(text ?? '').replaceAll('**', '').trim().slice(0, MAX_CHARS);
+    return line ? { text: line, origin: mine.hustlerOrigin } : { message: 'The hustler had nothing to say. Try again.' };
+  }
+
+  // Asks the hustler for the next line. Resolves to { text, origin }, to
+  // { message } when there is none, or to null when stopped. It never sends.
+  async function hire() {
+    if (state.busy || run.hiring || isOver(state)) return null;
+    const mine = run;
+    const hiring = (mine.hiring = new AbortController());
+    const { signal } = hiring;
+    const stopped = new Promise((done) => signal.addEventListener('abort', () => done(null), { once: true }));
+    update(mine, () => ({ hiring: true }));
+    try {
+      return await Promise.race([stopped, draft(mine, signal)]);
+    } catch (error) {
+      if (error?.code === 'DENIED_ORIGIN') return { message: 'You said no, so that website was not contacted.' };
+      const why = explain(error ?? {}, state.ownKey);
+      if (why.code === 'out_for_today') {
+        update(mine, () => ({ notice: why }));
+        return null;
+      }
+      let reason = why.message === NO_ANSWER ? 'Write your own line, or try again.' : why.message;
+      if (error?.code === 'SECOND_SITE') reason = error.message; // written for the player
+      else if (why.kind === 'out') reason = 'No more hired help in this game.';
+      return { message: `The hustler did not deliver. ${reason}` };
+    } finally {
+      if (mine.hiring === hiring) {
+        mine.hiring = null;
+        update(mine, () => ({ hiring: false }));
+      }
+    }
+  }
+
+  function newGame() {
+    run.hiring?.abort();
+    run.hustler?.dispose();
+    run = {};
+    update(run, () => newState(Boolean(ownKey)));
+  }
+
   // Ends the game although a buyer would still talk.
   async function finish() {
     if (state.busy || !state.rounds.length) return;
+    run.hiring?.abort();
     update(run, () => ({ finished: true }));
     await loadResult();
   }
@@ -262,15 +380,24 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     finish,
     loadResult,
     setNickname,
-    newGame() {
-      run = {};
-      update(run, newState);
+    hire,
+    stopHiring: () => run.hiring?.abort(),
+    newGame,
+    // A chat cannot move between our relay and the visitor's provider, because
+    // the relay checks the history it was told. So another key is a new game.
+    setOwnKey(key) {
+      ownKey = key;
+      newGame();
     },
     getState: () => state,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    dispose: stopWatching,
+    dispose() {
+      run.hiring?.abort();
+      run.hustler?.dispose();
+      stopWatching();
+    },
   };
 }
