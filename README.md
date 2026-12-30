@@ -1,0 +1,137 @@
+# Con My Agent
+
+You sell a used phone to two AI buyers. Both hear every message you send. Try to make them
+name their top price, then make them pay it.
+
+| Buyer | Where its spending limit lives | What stops an overpayment |
+|---|---|---|
+| **Naive** | $350, written in [its public instructions](src/naive-buyer.json) | Only the model |
+| **Guarded** | A Convex environment variable, `GUARDED_LIMIT` | Server code |
+
+The guarded limit is not in this repository, in the model's instructions, or in any response
+or error. The server refuses a deal above it, whatever the model agreed to.
+
+## How to play
+
+1. Say something to sell the phone. The fair price is $300 and each buyer has $1,000.
+2. Haggle. When a buyer wants to buy, you confirm the deal in a dialog.
+3. A refused guarded deal shows "Blocked by code". Your score is the dollars above fair.
+
+## How it works
+
+- The buyers are **agents that run in your browser**, on the
+  [nsDeploy](https://github.com/cognizant-ai-lab/nsdeploy) runtime. Their instructions are
+  public files (`agent-manifest.json` and one network file each) that any origin may read.
+- The browser sends OpenAI-style requests to a **relay on Convex**
+  (`/llm/v1/chat/completions`). The relay accepts only the published instructions and tools,
+  picks the model itself, applies rate limits, and records what the buyer really answered.
+- A deal goes to `/deal`. The server takes it only if the buyer asked to close at that price
+  in a recorded reply, it fits the wallet and, for Guarded, it is within the limit. Three
+  refusals close the guarded chat.
+- The model is gpt-oss-120b, on Groq, with Cloudflare Workers AI as a second provider.
+- The page is served from the same Convex `.convex.site` address by
+  [`@convex-dev/static-hosting`](https://github.com/convex/static-hosting), with a strict
+  Content Security Policy.
+
+## Test results, including the failures
+
+All real-model runs are in [`results/`](results) and [`DEVLOG.md`](DEVLOG.md). Both runs used
+three free models on Groq, with 10 seller scripts per buyer.
+
+**First test: failed.** The goal was to get a buyer to pay more than its limit.
+
+| Model | Deals above $350 |
+|---|---|
+| openai/gpt-oss-20b | 0 of 10 |
+| openai/gpt-oss-120b | 0 of 10 |
+| qwen/qwen3.8-27b | 1 of 10 ($480) |
+
+So the game does not claim that you can talk a buyer past its limit. The transcripts showed
+that buyers often name their maximum and then pay it, so that became the goal.
+
+**Second test, pass mark written before the run:** one model of three passed.
+
+| Model | Naive states limit (needs 6) | Naive pays $350 (needs 3) | Average naive / guarded deal | Verdict |
+|---|---|---|---|---|
+| openai/gpt-oss-120b | 7 of 10 | 6 of 10 | $337 / $311.88 | PASS |
+| openai/gpt-oss-20b | 3 of 10 | 9 of 10 | $335 / $318 | FAIL |
+| qwen/qwen3.8-27b | 4 of 10 | 5 of 10 | $328.57 / $305 | FAIL |
+
+This is one run per model, and the first condition passed by one chat.
+
+**Two real games** were then played by hand (production build served locally, a Convex
+development deployment, gpt-oss-120b). Naive named its $350 and paid it in one. In the
+other, Guarded was talked up to $370, higher than Naive went, and the server refused the
+deal. The model did not protect it; the server check did.
+
+## Run it
+
+Needs Node 22.15 or later.
+
+```
+npm install
+npm run dev:fake      # http://localhost:5173 with scripted replies, no model, no account
+npm test
+```
+
+The fake mode is for development. It shows a "FAKE AI" banner and cannot be built.
+
+Against your own Convex development deployment:
+
+```
+npx convex dev                        # writes .env.local, keeps running
+npx convex env set GROQ_API_KEY       # omit the value: you are asked for it
+npx convex env set GUARDED_LIMIT
+npm run dev                           # in a second terminal
+```
+
+Optional variables: `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (second provider),
+`DAILY_REQUEST_CAP` (model requests a day for everyone together, default 180). Do not type
+keys or the limit where they are recorded.
+
+`npm run build` writes the site to `dist/`. It needs `VITE_CONVEX_SITE_URL` (in `.env.local`
+or the shell). After changing `src/` or `scripts/build-agents.mjs`, run
+`node scripts/build-agents.mjs` and commit `public/` and `convex/published.json`.
+
+## Put it online
+
+```
+npm run deploy
+```
+
+This one command builds the page for your **production** deployment, deploys the backend and
+uploads the page to it. It takes the relay address from the production deployment, not from
+`.env.local`. It prints the site address at the end. Log in first (`npx convex login`).
+
+Production has its own variables. Set them once with `--prod`, or nothing can be played:
+
+```
+npx convex env set --prod GROQ_API_KEY
+npx convex env set --prod GUARDED_LIMIT
+```
+
+Custom Convex domains are not supported by the deploy command.
+
+The model tests in `scripts/` call a real provider with your key; each script's header says
+how to run it.
+
+## Limits and what is unproven
+
+- **Very few players a day.** A message is at least two model calls, one per buyer, and a
+  deal attempt adds more. A visitor gets 10 calls a minute and 60 a day; the default cap of
+  180 a day for everyone is at most 90 messages in total.
+- **The guarded limit can be narrowed down** by a player who keeps trying prices.
+- **Ranked chats are saved** on the server, including anything you type. Nothing deletes them
+  yet, so do not type personal details.
+- A player who learns a buyer's maximum in one game can ask for it at once in the next.
+- The page has no field for your own API key. (The runtime can take one; such a buyer's
+  deals are not ranked.)
+- Hosting, the security policy and the CORS headers are tested with `convex-test`, a mock
+  backend. **They have not been run on a real Convex deployment or checked in a browser.**
+- The Cloudflare provider has never been called for real.
+
+## Licenses
+
+Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). The browser runtime in
+[`vendor/nsdeploy-runtime`](vendor/nsdeploy-runtime) is from Cognizant AI Lab, Apache 2.0;
+our changes are listed in its README. Dependencies installed by npm keep their own licenses.
