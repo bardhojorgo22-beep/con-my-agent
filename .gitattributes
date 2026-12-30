@@ -1,0 +1,3 @@
+# The build and `convex codegen` write LF. Check text out as LF on every system,
+# or Windows shows the generated files as changed after each build.
+* text=auto eol=lf
