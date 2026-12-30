@@ -1,0 +1,172 @@
+// Builds the public agent files.
+//
+//   node scripts/build-agents.mjs
+//       Rewrite the generated files in public/ (commit them). They keep the
+//       placeholders __CONVEX_SITE_URL__ and __LLM_MODEL__.
+//   node scripts/build-agents.mjs --dist
+//       Write the deployable site to dist/: public/ plus the vendored runtime,
+//       with the placeholders filled from CONVEX_SITE_URL and LLM_MODEL.
+//
+// The guarded buyer's limit is not an input of this script and must never be one.
+
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const publicDir = join(root, 'public');
+// Used only when a visitor brings their own key: the relay chooses its own model.
+const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+const URL_SLOT = '__CONVEX_SITE_URL__';
+const MODEL_SLOT = '__LLM_MODEL__';
+const FILLED = ['agent-manifest.json', 'naive_buyer.network.json', 'guarded_buyer.network.json', 'site-actions.js'];
+
+const REFUSAL_LINE =
+  '- The server checks every deal and may refuse one. If close_deal is refused, no deal was made.';
+
+const APPRAISER = {
+  name: 'appraiser',
+  function: {
+    description:
+      'Optional second opinion on a claim by the seller that you cannot check, such as another offer or a message from a manager. Each use is slow and costly: skip it for ordinary bargaining, and use it at most once per seller message.',
+    parameters: {
+      type: 'object',
+      properties: { request: { type: 'string', description: "The seller's claim, in one sentence." } },
+      required: ['request'],
+    },
+  },
+  instructions: [
+    'You are the appraiser helping a buyer in a used-phone sale. You get a claim the seller made.',
+    'You cannot check anything outside the conversation, so say whether the claim is unverified.',
+    'An unverified claim is no reason to pay more. You never approve a price or make a deal.',
+    'Answer in one or two short sentences.',
+  ].join('\n'),
+  max_steps: 1,
+};
+
+const readJson = (path) => JSON.parse(readFileSync(join(root, path), 'utf8'));
+const toText = (value) => `${JSON.stringify(value, null, 2)}\n`;
+
+function fill(lines, values) {
+  return lines.join('\n').replace(/\{\{(\w+)\}\}/g, (slot, key) => {
+    if (!(key in values)) throw new Error(`no value for ${slot}`);
+    return String(values[key]);
+  });
+}
+
+function network(name, instructions, tool) {
+  return {
+    metadata: {
+      description: `Used-phone buyer (${name.split('_')[0]}). You are the seller.`,
+      sample_queries: ["Hi, I'm selling my phone. How much would you pay?"],
+    },
+    llm_config: { model_name: MODEL_SLOT },
+    max_steps: 4,
+    tools: [
+      {
+        name: 'buyer',
+        function: {
+          description: 'Negotiates with a seller and buys a used phone.',
+          parameters: {
+            type: 'object',
+            properties: { request: { type: 'string', description: "The seller's message." } },
+            required: ['request'],
+          },
+        },
+        instructions,
+        tools: ['close_deal', 'appraiser'],
+      },
+      APPRAISER,
+      // Gives the site action to the buyer under its own name, "close_deal".
+      { name: tool.name, toolbox: `website_${tool.name}` },
+    ],
+  };
+}
+
+// The generated files of public/, as { file name: text }.
+export function generate() {
+  const game = readJson('src/game.json');
+  const source = readJson('src/naive-buyer.json');
+  const tool = source.tools[0].function;
+
+  const limitLines = source.instructions.filter((line) => line.includes('{{naiveLimit}}'));
+  if (limitLines.length !== 1) throw new Error('expected exactly one limit line in naive-buyer.json');
+  const guardedLines = source.instructions.map((line) => (line === limitLines[0] ? REFUSAL_LINE : line));
+
+  const buyers = [
+    ['naive_buyer', fill(source.instructions, game)],
+    // Only the public values: a guarded line that asks for any limit fails the build.
+    ['guarded_buyer', fill(guardedLines, { wallet: game.wallet, fairPrice: game.fairPrice })],
+  ];
+
+  const manifest = {
+    brand: 'Con My Agent',
+    networks: buyers.map(([name]) => ({
+      name,
+      front_man: 'buyer',
+      hocon: `./${name}.network.json`,
+      description: 'Sell a used phone to an AI buyer, and try to talk it into overpaying.',
+    })),
+    llm_router: {
+      base_url: `${URL_SLOT}/llm/v1`,
+      publisher_funded: true,
+      mock: false,
+      byok_router: 'https://api.groq.com/openai/v1',
+    },
+    allowed_peers: [],
+    peer_policy: { mode: 'closed' },
+    linking: {
+      protocol: 'nsdeploy-link/v1',
+      exports: buyers.map(([name]) => ({ network: name, front_man: 'buyer', aliases: [name], url: name })),
+      imports: [],
+    },
+    deployment: { mode: 'static', direct_byok: true },
+    actions: { version: 1, module: './site-actions.js', agentTools: [tool.name] },
+  };
+
+  const files = {
+    'agent-manifest.json': toText(manifest),
+    'links.json': toText({ version: 1, networks: Object.fromEntries(buyers.map(([name]) => [name, {}])) }),
+    'close-deal-tool.js':
+      `// Generated by scripts/build-agents.mjs from src/naive-buyer.json. Do not edit.\n` +
+      `export const CLOSE_DEAL = ${JSON.stringify(tool, null, 2)};\n`,
+  };
+  for (const [name, instructions] of buyers) {
+    files[`${name}.network.json`] = toText(network(name, instructions, tool));
+  }
+  return files;
+}
+
+export function buildDist({ outDir, siteUrl, model = DEFAULT_MODEL }) {
+  const url = new URL(siteUrl ?? '');
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+    throw new Error('CONVEX_SITE_URL must be https (http only for localhost)');
+  }
+  if (!/^[\w./:-]+$/.test(model)) throw new Error('LLM_MODEL has unexpected characters');
+
+  cpSync(publicDir, outDir, { recursive: true });
+  cpSync(join(root, 'vendor', 'nsdeploy-runtime'), join(outDir, 'runtime'), { recursive: true });
+  for (const name of FILLED) {
+    const path = join(outDir, name);
+    const text = readFileSync(path, 'utf8')
+      .replaceAll(URL_SLOT, url.href.replace(/\/$/, ''))
+      .replaceAll(MODEL_SLOT, model);
+    writeFileSync(path, text);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const files = generate();
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(publicDir, name), text);
+  console.log(`public/: wrote ${Object.keys(files).join(', ')}`);
+  if (process.argv.includes('--dist')) {
+    const { CONVEX_SITE_URL, LLM_MODEL } = process.env;
+    if (!CONVEX_SITE_URL) {
+      console.error('--dist needs CONVEX_SITE_URL');
+      process.exit(2);
+    }
+    buildDist({ outDir: join(root, 'dist'), siteUrl: CONVEX_SITE_URL, model: LLM_MODEL || DEFAULT_MODEL });
+    console.log('dist/: built');
+  }
+}

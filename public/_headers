@@ -1,0 +1,4 @@
+# CORS for static hosts that read this file (Netlify, Cloudflare Pages).
+# Everything here is public, so any origin may read it.
+/*
+  Access-Control-Allow-Origin: *

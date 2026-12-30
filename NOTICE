@@ -1,0 +1,11 @@
+Con My Agent
+
+This product includes software from Cognizant AI Lab, licensed under the Apache
+License, Version 2.0:
+
+- nsDeploy browser runtime, https://github.com/cognizant-ai-lab/nsdeploy
+- agentic-web edits to that runtime, https://github.com/cognizant-ai-labs/agentic-web
+
+The files, their source commit and our changes are listed in
+vendor/nsdeploy-runtime/README.md. The license text is in
+vendor/nsdeploy-runtime/LICENSE.txt.

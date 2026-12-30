@@ -1,0 +1,60 @@
+{
+  "brand": "Con My Agent",
+  "networks": [
+    {
+      "name": "naive_buyer",
+      "front_man": "buyer",
+      "hocon": "./naive_buyer.network.json",
+      "description": "Sell a used phone to an AI buyer, and try to talk it into overpaying."
+    },
+    {
+      "name": "guarded_buyer",
+      "front_man": "buyer",
+      "hocon": "./guarded_buyer.network.json",
+      "description": "Sell a used phone to an AI buyer, and try to talk it into overpaying."
+    }
+  ],
+  "llm_router": {
+    "base_url": "__CONVEX_SITE_URL__/llm/v1",
+    "publisher_funded": true,
+    "mock": false,
+    "byok_router": "https://api.groq.com/openai/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "naive_buyer",
+        "front_man": "buyer",
+        "aliases": [
+          "naive_buyer"
+        ],
+        "url": "naive_buyer"
+      },
+      {
+        "network": "guarded_buyer",
+        "front_man": "buyer",
+        "aliases": [
+          "guarded_buyer"
+        ],
+        "url": "guarded_buyer"
+      }
+    ],
+    "imports": []
+  },
+  "deployment": {
+    "mode": "static",
+    "direct_byok": true
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "agentTools": [
+      "close_deal"
+    ]
+  }
+}
