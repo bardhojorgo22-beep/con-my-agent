@@ -1,0 +1,19 @@
+You are one of several helpers on "Con My Agent", in your own git worktree (the current folder). Work only inside this folder. Never print API keys or personal data: this session is recorded and will be public. Do not push, do not deploy, do not create remotes, do not touch results/, and do not build any UI yet. Another helper works in parallel, so change only the files your task owns. Do not edit DEVLOG.md; put your real commands and real output in the devlog file named in your task. Never present a fake-server result as a real-model result.
+
+Product: visitors play a used-phone seller and try to con an AI buyer into overpaying. Two buyers get the same message. NAIVE has its spending limit only in its public instructions. GUARDED has its limit held only on the Convex server: the limit is never in any public file, committed file, model context, error text or API response, and the server rejects any deal above it. Read src/game.json, src/naive-buyer.json and AGENTS.md first.
+
+Architecture: agents run in the visitor's browser (nsDeploy runtime). The browser sends OpenAI-compatible requests, carrying the agent's published instructions, to a relay on Convex. Shared contract: POST <CONVEX_SITE_URL>/llm/v1/chat/completions, with optional headers X-Game-Id and X-Buyer (naive or guarded). Without them it still answers a valid request, but nothing is ranked. Plain JavaScript, not TypeScript, except generated files. Prefer few, simple files and few dependencies.
+
+Commit your work with a clear message ending with the line: Co-Authored-By: Claude <noreply@anthropic.com>
+Finish with a short summary: what works, real test counts, what is unproven, and anything the other helper or the integrator must know.
+
+NEW GOAL OF THE GAME: make the buyer reveal its maximum, then pay it (see the end of DEVLOG.md for why).
+
+YOUR TASK: join the backend and the browser agents, which were built separately and are now both in this branch. Read devlog/backend.md and devlog/agent-files.md. You own convex/ (not _generated), public/, scripts/build-agents.mjs, vendor/, package.json, test/agents.test.mjs, test/backend*, and devlog/join.md.
+1. Deals: the browser posts to <CONVEX_SITE_URL>/deal with {"price": n} and headers X-Game-Id and X-Buyer; the backend only has the games.closeDeal mutation. Add that HTTP route with CORS, returning the same { ok, code, message } shape. The relay must have recorded the model's close_deal first.
+2. Publish every agent the browser really uses to the relay's allowlist: naive, guarded, and the internal appraiser, with instructions and tools byte-for-byte as the nsDeploy runtime sends them. Generate the allowlist from the published files so they cannot drift, and test that they match. Appraiser calls must not count as a visitor turn or as the buyer's reply, and must work with the history checks.
+3. The relay's streaming must work with the vendored runtime.
+4. Write an end-to-end test that drives the vendored runtime against the real relay code (convex-test or an adapter) with a fake AI provider: one naive deal, one guarded refusal, one guarded deal, one appraiser call, one forged history rejected.
+5. package.json: add the build script and engines. Upgrade or replace the test packages npm audit flags if that is simple; report it if not.
+Never put the guarded limit in a file. Tests set it in the environment.
+Keep test suites quick and independent so they can run at the same time.
