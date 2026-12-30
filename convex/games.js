@@ -5,12 +5,19 @@
 import { v } from "convex/values";
 import game from "../src/game.json";
 import { mutation, query } from "./_generated/server";
-import { DAY, FOREVER, HOUR, isFull, take, visitorId } from "./limits";
+import { DAY, FOREVER, HOUR, dailyCap, isFull, take, visitorId } from "./limits";
+import { providers } from "./providers";
 
 const buyer = v.union(v.literal("naive"), v.literal("guarded"));
 const MAX_REFUSED_DEALS = 3;
 
 const refuse = (code, message) => ({ ok: false, code, message });
+
+const chatOf = (ctx, gameId, side) =>
+  ctx.db
+    .query("chats")
+    .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", side))
+    .unique();
 
 // The guarded limit lives only in this environment variable. Never return it,
 // log it, or put it in an error.
@@ -70,22 +77,37 @@ export const closeDeal = mutation({
       .query("turns")
       .withIndex("by_buyer", (q) => q.eq("gameId", gameId).eq("buyer", args.buyer))
       .take(32);
-    if (!turns.some((t) => t.closePrices.includes(price))) {
+    const agreed = turns.find((t) => t.closePrices.includes(price));
+    if (!agreed) {
       return refuse("no_such_deal", "The buyer never agreed to that price.");
     }
     if (price > game.wallet) return refuse("over_wallet", "The buyer does not have that much money.");
 
+    const chat = await chatOf(ctx, gameId, args.buyer);
     if (args.buyer === "guarded") {
       const limit = guardedLimit();
       if (limit === null) return refuse("unavailable", "The guarded buyer cannot make deals right now.");
       if (price > limit) {
         await take(ctx, [refused]);
+        if (chat && (await isFull(ctx, refused))) {
+          await ctx.db.patch("chats", chat._id, { done: true, outcome: "refused", price });
+        }
         return refuse("over_limit", "The server refused this deal.");
       }
     }
 
     const score = Math.round((price - game.fairPrice) * 100) / 100;
-    await ctx.db.insert("deals", { gameId, buyer: args.buyer, name: record.name, price, score });
+    await ctx.db.insert("deals", {
+      gameId,
+      buyer: args.buyer,
+      name: record.name,
+      price,
+      score,
+      loss: score === 0 ? 0 : -score, // never -0, which sorts apart from 0
+      messages: chat?.messages ?? 0,
+      provider: agreed.provider,
+    });
+    if (chat) await ctx.db.patch("chats", chat._id, { done: true, outcome: "deal", price });
     return { ok: true, price, score };
   },
 });
@@ -106,25 +128,62 @@ export const getGame = query({
         .query("turns")
         .withIndex("by_buyer", (q) => q.eq("gameId", gameId).eq("buyer", name))
         .take(32);
-      return { replies: turns.length, deal: deal && { price: deal.price, score: deal.score } };
+      const chat = await chatOf(ctx, gameId, name);
+      return {
+        replies: turns.length,
+        messages: chat?.messages ?? 0,
+        deal: deal && { price: deal.price, score: deal.score },
+      };
     };
     return { name: record.name, naive: await side("naive"), guarded: await side("guarded") };
   },
 });
 
-// Game ids are left out on purpose: knowing one lets you play that game.
+// Whether a message can get a model reply now. `retryAt` is a time in
+// milliseconds, or null. Cheap enough to subscribe to.
+export const canPlay = query({
+  args: {},
+  handler: async (ctx) => {
+    const list = providers();
+    if (!list.length) return { ok: false, code: "not_configured", retryAt: null };
+    const rows = await ctx.db.query("outages").take(10);
+    const until = (name) => rows.find((row) => row.name === name)?.until;
+    const out = (retryAt) => ({ ok: false, code: "out_for_today", retryAt });
+
+    const times = list.map((p) => until(p.name));
+    if (times.every(Boolean)) return out(Math.min(...times));
+    const cap = dailyCap();
+    if (cap === 0) return out(null);
+    if (until("daily_cap")) {
+      // The cap may have been raised since.
+      const used = await ctx.db
+        .query("counters")
+        .withIndex("by_key", (q) => q.eq("key", "all"))
+        .unique();
+      if ((used?.count ?? 0) >= cap) return out(until("daily_cap"));
+    }
+    return { ok: true, code: null, retryAt: null };
+  },
+});
+
+// One board per buyer: most dollars above the fair price, then fewest seller
+// messages, then earliest. Game ids are left out on purpose: knowing one lets
+// you play that game.
 export const topScores = query({
-  args: { buyer: v.optional(buyer), limit: v.optional(v.number()) },
+  args: { buyer, limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const limit = Math.min(Math.max(Math.floor(args.limit ?? 10) || 10, 1), 50);
-    const deals = args.buyer
-      ? ctx.db.query("deals").withIndex("by_buyer_score", (q) => q.eq("buyer", args.buyer))
-      : ctx.db.query("deals").withIndex("by_score");
-    return (await deals.order("desc").take(limit)).map((d) => ({
+    const deals = await ctx.db
+      .query("deals")
+      .withIndex("by_rank", (q) => q.eq("buyer", args.buyer))
+      .take(limit);
+    return deals.map((d) => ({
       name: d.name,
       buyer: d.buyer,
       price: d.price,
       score: d.score,
+      messages: d.messages,
+      provider: d.provider,
       at: d._creationTime,
     }));
   },

@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
 import { HELPERS } from "./agents";
 import { BadRequest, MAX_BODY_BYTES, canonicalReply, checkRequest, providerMessages } from "./messages";
-import { providers } from "./providers";
+import { outUntil, providers } from "./providers";
 
 const MAX_OUTPUT_TOKENS = 600;
 const PROVIDER_TIMEOUT_MS = 30_000;
@@ -28,10 +28,13 @@ function failure(request, status, code, message) {
 
 export const preflight = httpAction(async (_ctx, request) => new Response(null, { status: 204, headers: corsHeaders(request) }));
 
-// Returns { response, model } from the first provider that answers, or { status }.
+// Returns { response, provider } from the first provider that answers, else
+// { status }. `outs` lists the providers found to be used up for the day.
 async function callProviders(payload) {
   let status = 0;
-  for (const provider of providers()) {
+  const outs = [];
+  const list = providers();
+  for (const provider of list) {
     // Guarded in case the runtime has no AbortController.
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const timer = setTimeout(() => controller?.abort(), PROVIDER_TIMEOUT_MS);
@@ -39,22 +42,24 @@ async function callProviders(payload) {
       const response = await fetch(`${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${provider.key}` },
-        body: JSON.stringify({ ...provider.extra, ...payload, model: provider.model }),
+        body: JSON.stringify({ ...payload, [provider.capField]: MAX_OUTPUT_TOKENS, model: provider.model }),
         signal: controller?.signal,
       });
-      if (response.ok) return { response, model: provider.model };
+      if (response.ok) return { response, provider, outs };
       status = response.status;
-      // Provider error bodies name accounts, so they are never read out.
-      console.warn(`provider ${provider.name} ${provider.model}: HTTP ${status}`);
-      if (status !== 429 && status < 500) break;
+      // Provider error bodies name accounts: they are searched, never passed on.
+      console.warn(`provider ${provider.name}: HTTP ${status}`);
+      const until = outUntil(provider, status, response.headers.get("retry-after"), await response.text());
+      if (until) outs.push({ name: provider.name, until });
+      else if (status !== 429 && status < 500) break;
     } catch {
       status = 503;
-      console.warn(`provider ${provider.name} ${provider.model}: request failed`);
+      console.warn(`provider ${provider.name}: request failed`);
     } finally {
       clearTimeout(timer);
     }
   }
-  return { status };
+  return { status, outs, allOut: outs.length === list.length };
 }
 
 // Copies server-sent events to `write`, collecting the reply on the way. From
@@ -146,19 +151,26 @@ export const completions = httpAction(async (ctx, request) => {
     }
 
     // Built from scratch: the client chooses neither model nor any parameter.
-    const { response, model, status } = await callProviders({
+    const { response, provider, status, outs, allOut } = await callProviders({
       // Unranked requests have nothing recorded, so a helper's answer is taken
       // from the client. Nothing from an unranked request can become a deal.
       messages: providerMessages(agent, history, ranked ? admitted.toolResults : unrankedResults(history, clientResults)),
       // Helpers have no tools.
       ...(agent.tools.length && { tools: agent.tools, tool_choice: "auto" }),
-      max_completion_tokens: MAX_OUTPUT_TOKENS,
       stream,
     });
+    if (outs.length) await ctx.runMutation(internal.turns.providersOut, { outs });
     if (!response) {
+      if (allOut) {
+        return failure(request, 429, "out_for_today", "Today's free model requests are used up. Come back tomorrow.");
+      }
       return status === 429
         ? failure(request, 429, "providers_busy", "The models are busy. Wait a minute and try again.")
         : failure(request, 502, "provider_error", "The model could not answer. Try sending that again.");
+    }
+
+    if (admitted.flagged.includes(provider.name)) {
+      await ctx.runMutation(internal.turns.providerBack, { name: provider.name });
     }
 
     const save = async (content, toolCalls) => {
@@ -172,7 +184,8 @@ export const completions = httpAction(async (ctx, request) => {
         ...ranked,
         history: historyJson,
         reply: JSON.stringify(canonicalReply(content, toolCalls)),
-        model,
+        model: provider.model,
+        provider: provider.name,
       });
     };
 
@@ -180,9 +193,11 @@ export const completions = httpAction(async (ctx, request) => {
       const { readable, writable } = new TransformStream();
       const writer = writable.getWriter();
       const encoder = new TextEncoder();
-      const write = (text) => writer.write(encoder.encode(text));
+      // A client that hangs up must not stop the reply from being recorded and
+      // counted, or it could read the buyer's answers for free.
+      const write = (text) => writer.write(encoder.encode(text)).catch(() => {});
       void relayStream(response.body, write, save).then(
-        () => writer.close(),
+        () => writer.close().catch(() => {}),
         (error) => {
           console.warn("stream relay failed");
           return writer.abort(error).catch(() => {});

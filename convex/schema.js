@@ -18,6 +18,7 @@ export default defineSchema({
     closePrices: v.array(v.number()),
     callIds: v.array(v.string()),
     model: v.string(),
+    provider: v.string(),
   })
     .index("by_hash", ["gameId", "buyer", "hash"])
     .index("by_compact", ["gameId", "buyer", "compactHash"])
@@ -31,16 +32,39 @@ export default defineSchema({
     "hash",
   ]),
 
+  // One row per ranked game and buyer: the seller's messages, counted and saved
+  // for replaying, and the result once the chat is over. No public query returns
+  // anything from it but the count.
+  chats: defineTable({
+    gameId: v.id("games"),
+    buyer,
+    messages: v.number(),
+    said: v.array(v.string()),
+    providers: v.array(v.string()),
+    done: v.boolean(),
+    outcome: v.optional(v.union(v.literal("deal"), v.literal("refused"))),
+    price: v.optional(v.number()),
+  })
+    .index("by_game", ["gameId", "buyer"])
+    .index("by_done", ["done"]),
+
+  // What cannot be used for now: a provider's name, or "daily_cap". A scheduled
+  // function deletes the row at `until`.
+  outages: defineTable({ name: v.string(), until: v.number() }).index("by_name", ["name"]),
+
   deals: defineTable({
     gameId: v.id("games"),
     buyer,
     name: v.string(),
     price: v.number(),
     score: v.number(),
+    // Minus the score, so that one ascending index gives the whole ranking.
+    loss: v.number(),
+    messages: v.number(),
+    provider: v.string(),
   })
     .index("by_game", ["gameId", "buyer"])
-    .index("by_score", ["score"])
-    .index("by_buyer_score", ["buyer", "score"]),
+    .index("by_rank", ["buyer", "loss", "messages"]),
 
   // Fixed-window rate limit counters. Keys hold a salted hash, never an IP.
   counters: defineTable({ key: v.string(), window: v.number(), count: v.number() }).index("by_key", ["key"]),

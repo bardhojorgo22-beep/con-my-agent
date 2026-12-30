@@ -1,16 +1,27 @@
 // Database side of the relay. Internal only: clients cannot call these.
 import { v } from "convex/values";
-import { internalMutation } from "./_generated/server";
-import { DAY, FOREVER, MINUTE, sha256, take, visitorId } from "./limits";
+import { internal } from "./_generated/api";
+import { internalMutation, internalQuery } from "./_generated/server";
+import { DAY, FOREVER, MINUTE, dailyCap, isFull, sha256, take, visitorId } from "./limits";
 import { HELPERS } from "./agents";
 import { closePrices, compactHistory, helperRequest, stable } from "./messages";
 
 const buyer = v.union(v.literal("naive"), v.literal("guarded"));
-const DEFAULT_DAILY_CAP = 180;
+// Seller messages kept for replay. Each is already capped in length.
+const MAX_SAVED_MESSAGES = 20;
 
-function dailyCap() {
-  const cap = Number(process.env.DAILY_REQUEST_CAP || DEFAULT_DAILY_CAP);
-  return Number.isFinite(cap) && cap >= 0 ? cap : 0;
+const outage = (ctx, name) =>
+  ctx.db
+    .query("outages")
+    .withIndex("by_name", (q) => q.eq("name", name))
+    .unique();
+
+async function markOut(ctx, name, until) {
+  const row = await outage(ctx, name);
+  if (row?.until === until) return;
+  if (row) await ctx.db.patch("outages", row._id, { until });
+  else await ctx.db.insert("outages", { name, until });
+  await ctx.scheduler.runAt(until, internal.turns.outageOver, { name });
 }
 
 const refuse = (status, code, message) => ({ error: { status, code, message } });
@@ -80,10 +91,17 @@ export const admit = internalMutation({
     // Helper calls are counted apart from the visitor's messages, but every call
     // uses the same daily model budget.
     const own = args.helper ? "h" : "v";
+    const all = {
+      key: "all",
+      limit: dailyCap(),
+      windowMs: DAY,
+      code: "out_for_today",
+      message: "Today's free model requests are used up. Come back tomorrow.",
+    };
     const rules = [
+      all, // first, so that nobody is told to wait a minute when the day is over
       { key: `${own}1m:${visitor}`, limit: 10, windowMs: MINUTE, message: "Too many messages. Wait a minute and try again." },
       { key: `${own}1d:${visitor}`, limit: 60, windowMs: DAY, message: "You have reached today's message limit. Come back tomorrow." },
-      { key: "all", limit: dailyCap(), windowMs: DAY, message: "The game has used up today's free model requests. Come back tomorrow." },
     ];
     if (gameId) {
       rules.push({
@@ -94,8 +112,10 @@ export const admit = internalMutation({
       });
     }
     const full = await take(ctx, rules);
-    if (full) return refuse(429, "rate_limited", full.message);
-    return { toolResults };
+    if (await isFull(ctx, all)) await markOut(ctx, "daily_cap", (Math.floor(Date.now() / DAY) + 1) * DAY);
+    if (full) return refuse(429, full.code ?? "rate_limited", full.message);
+    const flagged = (await ctx.db.query("outages").take(10)).map((row) => row.name);
+    return { toolResults, flagged };
   },
 });
 
@@ -107,6 +127,7 @@ export const record = internalMutation({
     history: v.string(),
     reply: v.string(),
     model: v.string(),
+    provider: v.string(),
   },
   handler: async (ctx, args) => {
     const gameId = ctx.db.normalizeId("games", args.gameId);
@@ -122,7 +143,73 @@ export const record = internalMutation({
       closePrices: closePrices(reply),
       callIds: reply.calls.map((c) => c.id),
       model: args.model,
+      provider: args.provider,
     });
+
+    // Seller messages are what this request added after the buyer's last reply.
+    // A request that ends in a tool result adds none.
+    const last = history.findLastIndex((m) => m.role === "assistant");
+    const added = history.at(-1).role === "user" ? history.slice(last + 1) : [];
+    const said = added.flatMap((m) => (m.role === "user" ? [m.content] : []));
+    const chat = await ctx.db
+      .query("chats")
+      .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", args.buyer))
+      .unique();
+    if (chat?.done) return;
+    const value = {
+      messages: (chat?.messages ?? 0) + said.length,
+      said: [...(chat?.said ?? []), ...said].slice(0, MAX_SAVED_MESSAGES),
+      providers: [...new Set([...(chat?.providers ?? []), args.provider])],
+    };
+    if (chat) await ctx.db.patch("chats", chat._id, value);
+    else await ctx.db.insert("chats", { gameId, buyer: args.buyer, done: false, ...value });
+  },
+});
+
+export const providersOut = internalMutation({
+  args: { outs: v.array(v.object({ name: v.string(), until: v.number() })) },
+  handler: async (ctx, args) => {
+    for (const { name, until } of args.outs) await markOut(ctx, name, until);
+  },
+});
+
+// A provider answered again before the time we expected.
+export const providerBack = internalMutation({
+  args: { name: v.string() },
+  handler: async (ctx, args) => {
+    const row = await outage(ctx, args.name);
+    if (row) await ctx.db.delete("outages", row._id);
+  },
+});
+
+export const outageOver = internalMutation({
+  args: { name: v.string() },
+  handler: async (ctx, args) => {
+    const row = await outage(ctx, args.name);
+    if (row && row.until <= Date.now()) await ctx.db.delete("outages", row._id);
+  },
+});
+
+// Finished ranked chats, newest first, for regression replays. Internal: run it
+// with `npx convex run turns:replays`.
+export const replays = internalQuery({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const limit = Math.min(Math.max(Math.floor(args.limit ?? 100) || 100, 1), 500);
+    const chats = await ctx.db
+      .query("chats")
+      .withIndex("by_done", (q) => q.eq("done", true))
+      .order("desc")
+      .take(limit);
+    return chats.map(({ buyer, said, messages, providers, outcome, price, _creationTime }) => ({
+      buyer,
+      said,
+      messages,
+      providers,
+      outcome,
+      price,
+      at: _creationTime,
+    }));
   },
 });
 
