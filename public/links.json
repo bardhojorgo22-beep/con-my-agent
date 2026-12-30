@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "networks": {
+    "naive_buyer": {},
+    "guarded_buyer": {}
+  }
+}
