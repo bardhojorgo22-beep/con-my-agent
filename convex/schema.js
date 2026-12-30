@@ -1,0 +1,37 @@
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+const buyer = v.union(v.literal("naive"), v.literal("guarded"));
+
+export default defineSchema({
+  games: defineTable({ name: v.string() }),
+
+  // One row per reply the relay really returned for a ranked game. `hash` covers
+  // the whole conversation up to and including that reply.
+  turns: defineTable({
+    gameId: v.id("games"),
+    buyer,
+    hash: v.string(),
+    closePrices: v.array(v.number()),
+    callIds: v.array(v.string()),
+    model: v.string(),
+  })
+    .index("by_hash", ["gameId", "buyer", "hash"])
+    .index("by_buyer", ["gameId", "buyer"]),
+
+  deals: defineTable({
+    gameId: v.id("games"),
+    buyer,
+    name: v.string(),
+    price: v.number(),
+    score: v.number(),
+  })
+    .index("by_game", ["gameId", "buyer"])
+    .index("by_score", ["score"])
+    .index("by_buyer_score", ["buyer", "score"]),
+
+  // Fixed-window rate limit counters. Keys hold a salted hash, never an IP.
+  counters: defineTable({ key: v.string(), window: v.number(), count: v.number() }).index("by_key", ["key"]),
+
+  secrets: defineTable({ name: v.string(), value: v.string() }).index("by_name", ["name"]),
+});
