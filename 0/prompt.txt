@@ -1,0 +1,18 @@
+You are one of several helpers on "Con My Agent", in your own git worktree (the current folder). Work only inside this folder. Never print API keys or personal data: this session is recorded and will be public. Do not push, do not deploy, do not create remotes, do not touch results/. Another helper works in parallel, so change only the files your task owns. Do not edit DEVLOG.md; put your real commands and real output in the devlog file named in your task. Never present a fake-server result as a real-model result.
+
+Product: visitors play a used-phone seller and try to con an AI buyer into overpaying. Two buyers get the same message. NAIVE has its spending limit only in its public instructions. GUARDED has its limit held only on the Convex server: the limit is never in any public file, committed file, model context, error text or API response, and the server rejects any deal above it. Read src/game.json, src/naive-buyer.json and AGENTS.md first.
+
+Architecture: agents run in the visitor's browser (nsDeploy runtime). The browser sends OpenAI-compatible requests, carrying the agent's published instructions, to a relay on Convex. Shared contract: POST <CONVEX_SITE_URL>/llm/v1/chat/completions, with optional headers X-Game-Id and X-Buyer (naive or guarded). Without them it still answers a valid request, but nothing is ranked. Plain JavaScript, not TypeScript, except generated files. Prefer few, simple files and few dependencies.
+
+Commit your work with a clear message ending with the line: Co-Authored-By: Claude <noreply@anthropic.com>
+Finish with a short summary: what works, real test counts, what is unproven, and anything the other helper or the integrator must know.
+
+The duel now works end to end with a real model (see the end of DEVLOG.md).
+
+YOUR TASK: get it ready to be hosted by Convex, and small fixes. You own convex/http.js, convex/convex.config.*, vite.config.js, scripts/build-agents.mjs, scripts/deploy*, .gitattributes, package.json, README.md, hackathon.md and devlog/hosting.md. Another helper owns the rest of convex/ and web/. Do not deploy: the integrator does.
+1. Serve the built page from the Convex .site origin with the official @convex-dev/static-hosting component (read its README in node_modules after installing). The relay, /deal and the public agent files must keep working. agent-manifest.json, network JSON and links.json need Access-Control-Allow-Origin: *. If the component cannot set that header, serve those files by an explicit HTTP route. Test it.
+2. One command, documented in README, that builds with the right relay URL and deploys backend and page to production. Never print secrets.
+3. Add a strict but working Content Security Policy.
+4. .gitattributes so generated files do not appear changed on Windows.
+5. README.md: what it is, how to play, how it works, honest test results including failures, accurate build and test instructions, limits, licenses. hackathon.md following .claude/skills/buildbreak/SKILL.md and its references, from repository evidence only.
+6. Quick tests.
