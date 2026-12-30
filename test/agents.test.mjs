@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { buildDist, generate } from '../scripts/build-agents.mjs';
+import { allowlist, buildDist, generate } from '../scripts/build-agents.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8').replaceAll('\r\n', '\n');
@@ -89,6 +89,15 @@ test('committed public files are up to date with the build script', () => {
   for (const [name, text] of Object.entries(generate())) {
     assert.equal(read(`public/${name}`), text, `run: node scripts/build-agents.mjs (${name})`);
   }
+});
+
+test("the relay's allowlist is up to date and lists every agent that calls a model", () => {
+  assert.equal(read('convex/published.json'), allowlist(), 'run: node scripts/build-agents.mjs');
+  const listed = readJson('convex/published.json').map((a) => `${a.buyer}_buyer/${a.agent}`);
+  const published = manifest.networks.flatMap((n) =>
+    agentsOf(n.name).filter((a) => a.instructions).map((a) => `${n.name}/${a.name}`),
+  );
+  assert.deepEqual(listed, published);
 });
 
 test('the manifest, links.json and agent references resolve', () => {

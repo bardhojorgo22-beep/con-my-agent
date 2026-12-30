@@ -1,4 +1,5 @@
 // Request checking. Pure functions: no database, no environment.
+import { parseAgentResponse } from "../vendor/nsdeploy-runtime/cruse.js";
 import { AGENTS } from "./agents";
 
 export const MAX_BODY_BYTES = 32_000;
@@ -6,6 +7,8 @@ const MAX_MESSAGES = 40;
 const MAX_USER_CHARS = 1_000;
 const MAX_REPLY_CHARS = 4_000;
 const MAX_HISTORY_CHARS = 6_000;
+// The runtime keeps this many messages of earlier turns (engine.js runTurn).
+const RUNTIME_HISTORY = 24;
 
 export class BadRequest extends Error {}
 
@@ -53,6 +56,31 @@ export function canonicalReply(content, toolCalls) {
   };
 }
 
+// The conversation as the runtime keeps it between turns: the seller's messages
+// and the buyer's answers as shown, without tool calls or tool results.
+export function compactHistory(history, reply) {
+  const earlier = history.filter((m) => m.role === "user" || (m.role === "assistant" && !m.calls.length));
+  const shown = { ...reply, content: normalize(parseAgentResponse(reply.content).text) };
+  return [...earlier, shown].slice(-RUNTIME_HISTORY);
+}
+
+// The runtime appends this to an answer that carried a UI block. It names a
+// browser-side id, so it is left out of the history.
+const PRESENTATION_NOTE = /(^|\n\n)CRUSE presentation turn: [\s\S]*$/;
+
+// The text a helper agent is sent for a tool call (runner.js argsToText).
+export function helperRequest(args) {
+  let value;
+  try {
+    value = JSON.parse(args);
+  } catch {
+    value = { request: args };
+  }
+  if (typeof value === "string") return normalize(value);
+  const text = value?.request || value?.input || value?.input_string;
+  return normalize(text ? String(text) : JSON.stringify(value ?? ""));
+}
+
 export function closePrices(reply) {
   const prices = [];
   for (const call of reply.calls) {
@@ -77,8 +105,9 @@ function findAgent(system, tools, buyer) {
   );
 }
 
-// Returns { agent, history, stream }. `history` is every non-system message in
-// canonical form. Nothing else from the request body is used.
+// Returns { agent, history, clientResults, stream }. `history` is every
+// non-system message in canonical form. `clientResults` is the client's text for
+// tool results, only ever used for helper answers in unranked requests.
 export function checkRequest(body, buyer) {
   const messages = body?.messages;
   if (!Array.isArray(messages) || messages.length < 2) throw new BadRequest("messages must hold the instructions and a user message.");
@@ -89,7 +118,13 @@ export function checkRequest(body, buyer) {
   const agent = findAgent(textOf(first.content), body.tools, buyer);
   if (!agent) throw new BadRequest("These instructions and tools do not match a published agent.");
 
+  // A helper gets one question and no conversation.
+  if (agent.helper && (rest.length !== 1 || rest[0]?.role !== "user")) {
+    throw new BadRequest("A helper agent takes one user message.");
+  }
+
   const toolNames = new Set(agent.tools.map((t) => t.function.name));
+  const clientResults = {};
   let chars = 0;
   let open = new Set(); // tool call ids still waiting for a result
   const history = rest.map((message) => {
@@ -104,6 +139,7 @@ export function checkRequest(body, buyer) {
     }
     if (role === "assistant") {
       const reply = canonicalReply(message.content, message.tool_calls);
+      if (!reply.calls.length) reply.content = normalize(reply.content.replace(PRESENTATION_NOTE, ""));
       if (reply.content.length > MAX_REPLY_CHARS || reply.calls.some((c) => !toolNames.has(c.name))) {
         throw new BadRequest("Malformed assistant message in history.");
       }
@@ -112,8 +148,9 @@ export function checkRequest(body, buyer) {
       return reply;
     }
     if (role === "tool") {
-      // The client's text is dropped: the server writes tool results itself.
+      // The server writes tool results itself (see turns.admit).
       if (!open.delete(message.tool_call_id)) throw new BadRequest("Tool result without a matching tool call.");
+      clientResults[message.tool_call_id] = textOf(message.content).slice(0, MAX_REPLY_CHARS);
       return { role, id: message.tool_call_id };
     }
     throw new BadRequest("Only one system message is allowed, at the start.");
@@ -122,7 +159,7 @@ export function checkRequest(body, buyer) {
   if (chars > MAX_HISTORY_CHARS) throw new BadRequest("This conversation is too long. Start a new game.");
   const last = history[history.length - 1].role;
   if (last !== "user" && last !== "tool") throw new BadRequest("The last message must come from the user or a tool.");
-  return { agent, history, stream: body.stream === true };
+  return { agent, history, clientResults, stream: body.stream === true };
 }
 
 // Builds the messages sent to the provider from our own copy of the published

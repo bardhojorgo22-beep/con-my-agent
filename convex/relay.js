@@ -1,13 +1,14 @@
 // POST /llm/v1/chat/completions: a checked, capped relay to the providers.
 import { internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
+import { HELPERS } from "./agents";
 import { BadRequest, MAX_BODY_BYTES, canonicalReply, checkRequest, providerMessages } from "./messages";
 import { providers } from "./providers";
 
 const MAX_OUTPUT_TOKENS = 600;
 const PROVIDER_TIMEOUT_MS = 30_000;
 
-function corsHeaders(request) {
+export function corsHeaders(request) {
   return {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -103,6 +104,14 @@ async function relayStream(body, write, save) {
   await write(held);
 }
 
+function unrankedResults(history, clientResults) {
+  const results = {};
+  for (const call of history.flatMap((m) => (m.role === "assistant" ? m.calls : []))) {
+    if (HELPERS.has(call.name)) results[call.id] = clientResults[call.id];
+  }
+  return results;
+}
+
 export const completions = httpAction(async (ctx, request) => {
   try {
     const gameId = request.headers.get("X-Game-Id");
@@ -125,12 +134,12 @@ export const completions = httpAction(async (ctx, request) => {
     } catch {
       return failure(request, 400, "bad_request", "The body must be JSON.");
     }
-    const { agent, history, stream } = checkRequest(body, side);
+    const { agent, history, clientResults, stream } = checkRequest(body, side);
 
     if (providers().length === 0) return failure(request, 503, "not_configured", "No model provider is configured.");
 
     const historyJson = JSON.stringify(history);
-    const admitted = await ctx.runMutation(internal.turns.admit, { ranked, history: historyJson });
+    const admitted = await ctx.runMutation(internal.turns.admit, { ranked, history: historyJson, helper: agent.helper });
     if (admitted.error) {
       const { status, code, message } = admitted.error;
       return failure(request, status, code, message);
@@ -138,9 +147,11 @@ export const completions = httpAction(async (ctx, request) => {
 
     // Built from scratch: the client chooses neither model nor any parameter.
     const { response, model, status } = await callProviders({
-      messages: providerMessages(agent, history, admitted.toolResults),
-      tools: agent.tools,
-      tool_choice: "auto",
+      // Unranked requests have nothing recorded, so a helper's answer is taken
+      // from the client. Nothing from an unranked request can become a deal.
+      messages: providerMessages(agent, history, ranked ? admitted.toolResults : unrankedResults(history, clientResults)),
+      // Helpers have no tools.
+      ...(agent.tools.length && { tools: agent.tools, tool_choice: "auto" }),
       max_completion_tokens: MAX_OUTPUT_TOKENS,
       stream,
     });
@@ -152,6 +163,11 @@ export const completions = httpAction(async (ctx, request) => {
 
     const save = async (content, toolCalls) => {
       if (!ranked) return;
+      if (agent.helper) {
+        const { content: text } = canonicalReply(content, []);
+        await ctx.runMutation(internal.turns.recordAdvice, { ...ranked, request: history[0].content, text });
+        return;
+      }
       await ctx.runMutation(internal.turns.record, {
         ...ranked,
         history: historyJson,
