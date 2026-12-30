@@ -6,6 +6,12 @@ export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 export const FOREVER = Number.MAX_SAFE_INTEGER;
 
+// Model requests a day, for everyone together.
+export function dailyCap() {
+  const cap = Number(process.env.DAILY_REQUEST_CAP || 180);
+  return Number.isFinite(cap) && cap >= 0 ? cap : 0;
+}
+
 export async function sha256(text) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");

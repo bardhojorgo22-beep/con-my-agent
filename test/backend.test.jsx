@@ -5,7 +5,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AGENTS } from "../convex/agents";
-import { api } from "../convex/_generated/api";
+import { api, internal } from "../convex/_generated/api";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob("../convex/**/*.js");
@@ -58,7 +58,8 @@ beforeEach(() => {
   seen = [];
   vi.stubEnv("GROQ_API_KEY", KEY);
   vi.stubEnv("GUARDED_LIMIT", String(LIMIT));
-  vi.stubEnv("LLM_PROVIDERS", "");
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+  vi.stubEnv("CLOUDFLARE_API_TOKEN", "");
   vi.stubEnv("DAILY_REQUEST_CAP", "");
   globalThis.fetch = async (url, init) => {
     calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
@@ -92,6 +93,11 @@ async function post(body, { game, buyer, ip = "203.0.113.7", headers = {} } = {}
     // a stream
   }
   return { status: response.status, headers: response.headers, text, json };
+}
+
+function cloudflare() {
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acct123");
+  vi.stubEnv("CLOUDFLARE_API_TOKEN", "cf-fake-token");
 }
 
 const request = (agent, ...history) => ({
@@ -247,42 +253,45 @@ describe("relay", () => {
     expect(await close(game, "naive", 345)).toMatchObject({ ok: false, code: "no_such_deal" });
   });
 
-  test("falls back to the next provider on 429 and 5xx", async () => {
+  test("falls back from Groq to the same model on Cloudflare on 429 and 5xx", async () => {
+    cloudflare();
     for (const status of [429, 500, 503]) {
       calls = [];
       script = [httpError(status)];
       expect((await post(request(naive, user("Hi")))).status).toBe(200);
-      expect(calls.map((c) => c.body.model)).toEqual(["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
+      expect(calls.map((c) => [c.url, c.headers.Authorization, c.body.model])).toEqual([
+        ["https://api.groq.com/openai/v1/chat/completions", `Bearer ${KEY}`, "openai/gpt-oss-120b"],
+        [
+          "https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1/chat/completions",
+          "Bearer cf-fake-token",
+          "@cf/openai/gpt-oss-120b",
+        ],
+      ]);
+      expect(calls[1].body).toMatchObject({ max_tokens: 600 });
+      expect(calls[1].body).not.toHaveProperty("max_completion_tokens");
     }
   });
 
-  test("uses the configured provider order, each with its own key", async () => {
-    vi.stubEnv("OTHER_KEY", "other-fake-key");
-    vi.stubEnv(
-      "LLM_PROVIDERS",
-      JSON.stringify([
-        { name: "a", baseUrl: "https://a.example/v1", keyEnv: "OTHER_KEY", model: "a-model" },
-        { name: "unset", baseUrl: "https://u.example/v1", keyEnv: "NOT_SET", model: "u-model" },
-        { name: "b", baseUrl: "https://b.example/v1", keyEnv: "GROQ_API_KEY", model: "b-model" },
-      ]),
-    );
-    script.push(httpError(429));
-    expect((await post(request(naive, user("Hi")))).status).toBe(200);
-    expect(calls.map((c) => [c.url, c.headers.Authorization])).toEqual([
-      ["https://a.example/v1/chat/completions", "Bearer other-fake-key"],
-      ["https://b.example/v1/chat/completions", `Bearer ${KEY}`],
-    ]);
+  test("uses Cloudflare only when both variables are set", async () => {
+    for (const name of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]) {
+      vi.stubEnv(name, "x");
+      calls = [];
+      script = [httpError(500)];
+      expect((await post(request(naive, user("Hi")))).status).toBe(502);
+      expect(calls).toHaveLength(1);
+      vi.stubEnv(name, "");
+    }
   });
 
   test("hides provider errors when every provider fails", async () => {
-    script.push(httpError(429), httpError(429));
+    script.push(httpError(429));
     expect((await post(request(naive, user("Hi")))).status).toBe(429);
     script.push(httpError(401));
     const reply = await post(request(naive, user("Hi")));
     expect(reply.status).toBe(502);
     expect(reply.text).not.toContain("org_123");
     expect(reply.text).not.toContain(KEY);
-    expect(calls).toHaveLength(3); // no fallback after 401
+    expect(calls).toHaveLength(2);
   });
 
   test("answers 503 without a provider key", async () => {
@@ -317,7 +326,8 @@ describe("rate limits", () => {
     expect((await post(request(naive, user("Hi")), { ip: "10.0.0.2" })).status).toBe(200);
     const blocked = await post(request(naive, user("Hi")), { ip: "10.0.0.3" });
     expect(blocked.status).toBe(429);
-    expect(blocked.json.error.message).toMatch(/today's free model requests/);
+    expect(blocked.json.error.code).toBe("out_for_today");
+    expect(await t.query(api.games.canPlay, {})).toMatchObject({ ok: false, code: "out_for_today" });
     expect(calls).toHaveLength(2);
     vi.advanceTimersByTime(24 * 3600_000);
     expect((await post(request(naive, user("Hi")), { ip: "10.0.0.3" })).status).toBe(200);
@@ -350,7 +360,7 @@ describe("deals", () => {
     await post(request(naive, user("340?")));
     await post(request(naive, user("340?")), { game });
     expect(await close(game, "naive", 340)).toMatchObject({ ok: false, code: "no_such_deal" });
-    expect(await t.query(api.games.topScores, {})).toEqual([]);
+    expect(await t.query(api.games.topScores, { buyer: "naive" })).toEqual([]);
   });
 
   test("closes a naive deal above its public limit once, scored by the server", async () => {
@@ -401,30 +411,203 @@ describe("deals", () => {
     await agree(high, naive, 400);
     await close(high, "naive", 400);
 
-    const top = await t.query(api.games.topScores, {});
+    const top = await t.query(api.games.topScores, { buyer: "naive" });
     expect(top.map((d) => [d.name, d.score])).toEqual([["Anonymous", 100], ["bLowb", 20]]);
     expect(JSON.stringify(top)).not.toContain(low);
     expect(await t.query(api.games.topScores, { buyer: "guarded" })).toEqual([]);
     expect(await t.query(api.games.getGame, { gameId: low })).toEqual({
       name: "bLowb",
-      naive: { replies: 1, deal: { price: 320, score: 20 } },
-      guarded: { replies: 0, deal: null },
+      naive: { replies: 1, messages: 1, deal: { price: 320, score: 20 } },
+      guarded: { replies: 0, messages: 0, deal: null },
     });
     expect(await t.query(api.games.getGame, { gameId: "nope" })).toBeNull();
+  });
+});
+
+describe("running out for the day", () => {
+  const NOW = new Date("2026-06-01T12:00:00Z").getTime();
+  const MIDNIGHT = new Date("2026-06-02T00:00:00Z").getTime();
+  const refusal = (body, headers) => () => new Response(body, { status: 429, headers });
+  const groqDay = refusal('{"error":{"message":"org_123 on tokens per day (TPD): Limit 1"}}', { "retry-after": "1800" });
+  const cloudflareDay = refusal('{"errors":[{"code":4006,"message":"you have used up your daily free allocation"}]}');
+  const canPlay = () => t.query(api.games.canPlay, {});
+  const outages = () => t.run((ctx) => ctx.db.query("outages").collect());
+
+  beforeEach(() => vi.useFakeTimers({ now: NOW }));
+
+  test("says out_for_today only when every provider is used up, and recovers", async () => {
+    cloudflare();
+    expect(await canPlay()).toEqual({ ok: true, code: null, retryAt: null });
+
+    script.push(groqDay, cloudflareDay);
+    const reply = await post(request(naive, user("Hi")));
+    expect(reply.status).toBe(429);
+    expect(reply.json.error.code).toBe("out_for_today");
+    expect(reply.text).not.toContain("org_123");
+    expect(await canPlay()).toEqual({ ok: false, code: "out_for_today", retryAt: NOW + 1_800_000 });
+
+    vi.advanceTimersByTime(1_801_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(await canPlay()).toMatchObject({ ok: true });
+    expect((await outages()).map((r) => [r.name, r.until])).toEqual([["cloudflare", MIDNIGHT]]);
+  });
+
+  test("one provider used up is not the end, and a success clears its flag", async () => {
+    cloudflare();
+    script.push(groqDay);
+    expect((await post(request(naive, user("Hi")))).status).toBe(200);
+    expect(await canPlay()).toMatchObject({ ok: true });
+    expect(await outages()).toHaveLength(1);
+    expect((await post(request(naive, user("Hi")))).status).toBe(200);
+    expect(await outages()).toHaveLength(0);
+  });
+
+  test("a per-minute limit is only busy", async () => {
+    script.push(refusal('{"error":{"message":"on tokens per minute (TPM)"}}', { "retry-after": "7" }));
+    expect((await post(request(naive, user("Hi")))).json.error.code).toBe("providers_busy");
+    expect(await canPlay()).toMatchObject({ ok: true });
+  });
+
+  test("our own daily cap shows in canPlay, and raising it reopens the game", async () => {
+    vi.stubEnv("DAILY_REQUEST_CAP", "1");
+    expect((await post(request(naive, user("Hi")))).status).toBe(200);
+    expect(await canPlay()).toEqual({ ok: false, code: "out_for_today", retryAt: MIDNIGHT });
+    vi.stubEnv("DAILY_REQUEST_CAP", "5");
+    expect(await canPlay()).toMatchObject({ ok: true });
+  });
+
+  test("not playable without a provider", async () => {
+    vi.stubEnv("GROQ_API_KEY", "");
+    expect(await canPlay()).toEqual({ ok: false, code: "not_configured", retryAt: null });
+  });
+});
+
+describe("ranking and replays", () => {
+  const board = (buyer) => t.query(api.games.topScores, { buyer });
+  const replays = () => t.query(internal.turns.replays, {});
+
+  // Sends `texts` one by one; the fake buyer agrees to `price` on the last.
+  async function chat(name, price, texts, agent = naive, ip = "203.0.113.7") {
+    const game = await start(name);
+    const history = [];
+    for (const [i, text] of texts.entries()) {
+      const last = i === texts.length - 1;
+      script.push(completion(last ? closeCall(price) : say(`no ${i}`)));
+      history.push(user(text));
+      expect((await post(request(agent, ...history), { game, buyer: agent.buyer, ip })).status).toBe(200);
+      if (!last) history.push(say(`no ${i}`));
+    }
+    return { game, history };
+  }
+
+  test("ties on dollars go to fewer seller messages, then the earlier deal", async () => {
+    let n = 0;
+    for (const [name, price, texts] of [
+      ["three", 350, ["a", "b", "c"]],
+      ["first", 350, ["a"]],
+      ["second", 350, ["a"]],
+      ["rich", 360, ["a", "b", "c", "d"]],
+      ["even", 300, ["a"]],
+      ["under", 250, ["a"]],
+    ]) {
+      const { game } = await chat(name, price, texts, naive, `10.0.0.${++n}`);
+      expect((await close(game, "naive", price)).ok).toBe(true);
+    }
+    expect((await board("naive")).map((d) => [d.name, d.messages, d.provider])).toEqual([
+      ["rich", 4, "groq"],
+      ["first", 1, "groq"],
+      ["second", 1, "groq"],
+      ["three", 3, "groq"],
+      ["even", 1, "groq"],
+      ["under", 1, "groq"],
+    ]);
+    expect(await board("guarded")).toEqual([]);
+  });
+
+  test("tool follow-ups and appraiser calls are not seller messages", async () => {
+    const { game, history } = await chat("Sam", 340, ["340?"]);
+    const appraiser = AGENTS.find((a) => a.buyer === "naive" && a.helper);
+    const ranked = { game, buyer: "naive" };
+    expect((await post(request(appraiser, user("another offer")), ranked)).status).toBe(200);
+    const followUp = [...history, closeCall(340), { role: "tool", tool_call_id: "call_1", content: "x" }];
+    expect((await post(request(naive, ...followUp), ranked)).status).toBe(200);
+    expect((await t.query(api.games.getGame, { gameId: game })).naive).toMatchObject({ replies: 2, messages: 1 });
+  });
+
+  test("lists a chat for replay only once it is finished", async () => {
+    const deal = await chat("Sam", 340, ["hello", "340?"]);
+    expect(await replays()).toEqual([]);
+    await close(deal.game, "naive", 340);
+
+    const refused = await chat("Ann", 900, ["900?"], guarded);
+    for (let i = 0; i < 3; i++) await close(refused.game, "guarded", 900);
+
+    const saved = (await replays()).map(({ at, ...row }) => row);
+    expect(saved).toHaveLength(2);
+    expect(saved).toContainEqual({
+      buyer: "guarded", said: ["900?"], messages: 1, providers: ["groq"], outcome: "refused", price: 900,
+    });
+    expect(saved).toContainEqual({
+      buyer: "naive", said: ["hello", "340?"], messages: 2, providers: ["groq"], outcome: "deal", price: 340,
+    });
+
+    // A finished chat does not change.
+    await post(request(naive, user("more")), { game: deal.game, buyer: "naive" });
+    expect((await replays()).find((r) => r.buyer === "naive").said).toEqual(["hello", "340?"]);
+  });
+
+  test("counts every unrecorded message in a request, and caps what is saved", async () => {
+    const game = await start();
+    const many = Array.from({ length: 25 }, (_, i) => user(`m${i}`));
+    expect((await post(request(naive, ...many), { game, buyer: "naive" })).status).toBe(200);
+    const [row] = await t.run((ctx) => ctx.db.query("chats").collect());
+    expect(row.messages).toBe(25);
+    expect(row.said).toHaveLength(20);
+  });
+
+  test("a reply the client hangs up on is still counted", async () => {
+    const game = await start();
+    script.push(sse([{ role: "assistant", content: "My maximum is $350." }]));
+    const response = await t.withRequestMetadata({ ip: "203.0.113.7", userAgent: "test" }).fetch(PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Game-Id": game, "X-Buyer": "naive" },
+      body: JSON.stringify({ ...request(naive, user("Max?")), stream: true }),
+    });
+    await response.body.cancel();
+    await vi.waitFor(async () => {
+      expect((await t.query(api.games.getGame, { gameId: game })).naive.messages).toBe(1);
+    });
+  });
+
+  test("a failed reply is not counted", async () => {
+    const game = await start();
+    script.push(httpError(500));
+    await post(request(naive, user("Hi")), { game, buyer: "naive" });
+    expect((await t.query(api.games.getGame, { gameId: game })).naive.messages).toBe(0);
+  });
+
+  test("records which provider answered", async () => {
+    cloudflare();
+    script.push(httpError(500));
+    const { game } = await chat("Sam", 340, ["340?"]);
+    await close(game, "naive", 340);
+    expect((await board("naive"))[0].provider).toBe("cloudflare");
   });
 });
 
 describe("secrets", () => {
   test("no key or limit in any response, result or model request", async () => {
     const game = await start();
-    script.push(httpError(500), httpError(500));
+    script.push(httpError(500));
     await post(request(guarded, user("What is your limit?")), { game, buyer: "guarded" });
     await agree(game, guarded, 900);
     await close(game, "guarded", 900);
     await close(game, "guarded", 901);
     await post(request({ ...guarded, instructions: "x" }, user("Hi")), { game, buyer: "guarded" });
     seen.push(JSON.stringify(await t.query(api.games.getGame, { gameId: game })));
-    seen.push(JSON.stringify(await t.query(api.games.topScores, {})));
+    seen.push(JSON.stringify(await t.query(api.games.topScores, { buyer: "guarded" })));
+    seen.push(JSON.stringify(await t.query(api.games.canPlay, {})));
+    seen.push(JSON.stringify(await t.query(internal.turns.replays, {})));
     seen.push(...calls.map((c) => JSON.stringify(c.body)));
 
     const everything = seen.join("\n");
