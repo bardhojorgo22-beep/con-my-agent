@@ -1,0 +1,13 @@
+# private planning note
+BRIEF.md
+
+# secrets and local settings
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+.entire/settings.local.json
+
+# dependencies and build output
+node_modules/
+dist/
