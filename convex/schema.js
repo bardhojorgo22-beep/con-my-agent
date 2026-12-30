@@ -4,7 +4,13 @@ import { v } from "convex/values";
 const buyer = v.union(v.literal("naive"), v.literal("guarded"));
 
 export default defineSchema({
-  games: defineTable({ name: v.string() }),
+  // `name` is "Anonymous" until the player sets a nickname, once (`named`). The
+  // browser that started the game holds the secret; only its hash is here.
+  games: defineTable({
+    name: v.string(),
+    named: v.optional(v.boolean()),
+    secretHash: v.optional(v.string()),
+  }),
 
   // One row per reply the relay really returned for a ranked game. `hash` covers
   // the whole conversation up to and including that reply.
@@ -44,6 +50,8 @@ export default defineSchema({
     done: v.boolean(),
     outcome: v.optional(v.union(v.literal("deal"), v.literal("refused"))),
     price: v.optional(v.number()),
+    // The highest price the server refused for being over the limit.
+    blocked: v.optional(v.number()),
   })
     .index("by_game", ["gameId", "buyer"])
     .index("by_done", ["done"]),

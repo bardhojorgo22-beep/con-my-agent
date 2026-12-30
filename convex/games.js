@@ -5,7 +5,8 @@
 import { v } from "convex/values";
 import game from "../src/game.json";
 import { mutation, query } from "./_generated/server";
-import { DAY, FOREVER, HOUR, dailyCap, isFull, take, visitorId } from "./limits";
+import { DAY, FOREVER, HOUR, dailyCap, isFull, sha256, take, visitorId } from "./limits";
+import { checkNickname } from "./nickname";
 import { providers } from "./providers";
 
 const buyer = v.union(v.literal("naive"), v.literal("guarded"));
@@ -26,8 +27,10 @@ function guardedLimit() {
   return Number.isFinite(limit) && limit > 0 ? limit : null;
 }
 
+// `secret` is 64 random hex digits made by the browser. Whoever has it can name
+// the game's leaderboard entries later; without one they stay anonymous.
 export const startGame = mutation({
-  args: { name: v.optional(v.string()) },
+  args: { secret: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const visitor = await visitorId(ctx);
     const full = await take(ctx, [
@@ -35,14 +38,51 @@ export const startGame = mutation({
       { key: "starts", limit: 500, windowMs: DAY },
     ]);
     if (full) return refuse("rate_limited", "Too many new games today. Come back tomorrow.");
-    const name =
-      (args.name ?? "")
-        .replace(/[^\p{L}\p{N} _-]/gu, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 20) || "Anonymous";
-    const gameId = await ctx.db.insert("games", { name });
-    return { ok: true, gameId, name };
+    const { secret } = args;
+    if (secret !== undefined && !/^[0-9a-f]{64}$/.test(secret)) {
+      return refuse("bad_secret", "The secret must be 64 hex digits.");
+    }
+    const gameId = await ctx.db.insert("games", {
+      name: "Anonymous",
+      ...(secret && { secretHash: await sha256(secret) }),
+    });
+    return { ok: true, gameId, name: "Anonymous" };
+  },
+});
+
+// Puts a nickname on this game's leaderboard entries: once, and only for the
+// browser that holds the game's secret.
+export const setNickname = mutation({
+  args: { gameId: v.string(), secret: v.string(), nickname: v.string() },
+  handler: async (ctx, args) => {
+    const visitor = await visitorId(ctx);
+    const full = await take(ctx, [{ key: `n:${visitor}`, limit: 40, windowMs: DAY }]);
+    if (full) return refuse("rate_limited", "Too many tries today. Come back tomorrow.");
+
+    const gameId = ctx.db.normalizeId("games", args.gameId);
+    const record = gameId && (await ctx.db.get("games", gameId));
+    // One answer for both, so that a guess learns nothing.
+    if (!record?.secretHash || record.secretHash !== (await sha256(args.secret))) {
+      return refuse("not_yours", "Only the browser that played this game can name it.");
+    }
+    const checked = checkNickname(args.nickname);
+    // Asking for the same name again is fine: the first answer may have been lost.
+    if (record.named) {
+      return checked.name === record.name
+        ? { ok: true, name: record.name }
+        : refuse("already_named", "This game already has a nickname.");
+    }
+    if (!checked.ok) return checked;
+
+    const deals = await ctx.db
+      .query("deals")
+      .withIndex("by_game", (q) => q.eq("gameId", gameId))
+      .take(2); // one per buyer at most
+    if (!deals.length) return refuse("no_deal", "There is no deal to put a name on.");
+    const { name } = checked;
+    await ctx.db.patch("games", gameId, { name, named: true });
+    for (const deal of deals) await ctx.db.patch("deals", deal._id, { name });
+    return { ok: true, name };
   },
 });
 
@@ -89,10 +129,15 @@ export const closeDeal = mutation({
       if (limit === null) return refuse("unavailable", "The guarded buyer cannot make deals right now.");
       if (price > limit) {
         await take(ctx, [refused]);
-        if (chat && (await isFull(ctx, refused))) {
-          await ctx.db.patch("chats", chat._id, { done: true, outcome: "refused", price });
+        const closed = await isFull(ctx, refused);
+        if (chat) {
+          await ctx.db.patch("chats", chat._id, {
+            blocked: Math.max(chat.blocked ?? 0, price),
+            ...(closed && { done: true, outcome: "refused", price }),
+          });
         }
-        return refuse("over_limit", "The server refused this deal.");
+        // `closed`: that was the last try, so the page can end this chat.
+        return { ...refuse("over_limit", "The server refused this deal."), ...(closed && { closed }) };
       }
     }
 
@@ -112,6 +157,10 @@ export const closeDeal = mutation({
   },
 });
 
+// What really happened in one game. `agreed` is the highest price the AI called
+// close_deal with, whether or not it became a deal; `blocked` is the highest
+// price the server refused for being over the limit. Both are prices the player
+// already saw, never the limit.
 export const getGame = query({
   args: { gameId: v.string() },
   handler: async (ctx, args) => {
@@ -129,9 +178,12 @@ export const getGame = query({
         .withIndex("by_buyer", (q) => q.eq("gameId", gameId).eq("buyer", name))
         .take(32);
       const chat = await chatOf(ctx, gameId, name);
+      const prices = turns.flatMap((t) => t.closePrices);
       return {
         replies: turns.length,
         messages: chat?.messages ?? 0,
+        agreed: prices.length ? Math.max(...prices) : null,
+        blocked: chat?.blocked ?? null,
         deal: deal && { price: deal.price, score: deal.score },
       };
     };

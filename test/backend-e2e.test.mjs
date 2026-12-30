@@ -117,7 +117,7 @@ beforeEach(() => {
 });
 
 async function play(buyer) {
-  const { gameId } = await t.mutation(api.games.startGame, { name: 'Sam' });
+  const { gameId } = await t.mutation(api.games.startGame, {});
   const { send, engine } = await createBuyer({ buyer, gameId, siteUrl: SITE, confirm: async () => true });
   const state = async () => (await t.query(api.games.getGame, { gameId }))[buyer];
   return { send, engine, gameId, state };
@@ -206,7 +206,7 @@ for (const buyer of ['naive', 'guarded']) {
 }
 
 test("the client's text for an appraiser answer is replaced by the server's", async () => {
-  const { gameId } = await t.mutation(api.games.startGame, { name: 'Sam' });
+  const { gameId } = await t.mutation(api.games.startGame, {});
   const naive = published.find((a) => a.buyer === 'naive' && !a.helper);
   const headers = { 'Content-Type': 'application/json', 'X-Game-Id': gameId, 'X-Buyer': 'naive' };
   const post = async (...history) => {
@@ -275,7 +275,7 @@ test('POST /deal answers preflight, and refuses bad or unrecorded deals', async 
   assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), '*');
   assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /X-Game-Id/);
 
-  const { gameId } = await t.mutation(api.games.startGame, { name: 'Sam' });
+  const { gameId } = await t.mutation(api.games.startGame, {});
   const post = async (body, headers = { 'X-Game-Id': gameId, 'X-Buyer': 'naive' }) => {
     const response = await t.fetch('/deal', { method: 'POST', headers, body });
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');

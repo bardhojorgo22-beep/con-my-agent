@@ -1,16 +1,29 @@
+import { useQuery_experimental as useQuery } from 'convex/react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { api } from '../convex/_generated/api.js';
 import { fairPrice } from '../src/game.json';
+import Boards from './Board.jsx';
+import GameOver from './GameOver.jsx';
 import { BUYERS, isOver } from './game.js';
 import { PRESETS } from './presets.js';
 import { NAMES, money } from './review.js';
+import { overFair } from './share.js';
 
 const MAX_CHARS = 1000; // the relay's limit for one message
 const WHERE = { naive: 'Limit in its prompt', guarded: 'Limit on the server' };
 
-// The score is the server's: dollars above (or below) the fair price.
-function overFair(score) {
-  if (score === 0) return 'exactly the fair price';
-  return `${money(Math.abs(score))} ${score > 0 ? 'above' : 'below'} the fair price`;
+// What stops the whole game, if anything: { title, message }. `play` is the
+// server's live answer to "can a message get a reply now?".
+function closedFor(notice, play) {
+  if (play?.code === 'not_configured') return { title: 'Not open yet', message: 'No AI model is connected to this game.' };
+  if (play && !play.ok) {
+    const at = play.retryAt && new Date(play.retryAt);
+    const day = at && at.toDateString() !== new Date().toDateString() ? { weekday: 'long' } : {};
+    const when = at ? `after ${at.toLocaleString([], { ...day, hour: '2-digit', minute: '2-digit' })}` : 'tomorrow';
+    return { title: 'Out for today', message: `The free AI replies are used up. Try again ${when}.` };
+  }
+  if (notice?.kind !== 'limit' || (notice.code === 'out_for_today' && play?.ok)) return null;
+  return { title: 'Out for today', message: notice.message };
 }
 
 function Phone() {
@@ -43,7 +56,10 @@ function BuyerHead({ buyer, side }) {
       {side.deal ? (
         <p className="tag">Paid <strong>{money(side.deal.price)}</strong></p>
       ) : side.top ? (
-        <p className="tag">Named as top price <strong>{money(side.top.price)}</strong></p>
+        <p className="tag">
+          Says its top price is <strong>{money(side.top.price)}</strong>{' '}
+          <span>{side.before !== null && `Said ${money(side.before)} before. `}May be a bluff.</span>
+        </p>
       ) : (
         <p className="tag quiet">No top price named yet</p>
       )}
@@ -108,29 +124,12 @@ function Reply({ buyer, reply, side, busy, onRetry }) {
   );
 }
 
-function Notice({ notice }) {
-  if (!notice) return null;
+function Notice({ title, message }) {
   return (
     <div className="notice" role="alert">
-      <h2>{notice.kind === 'limit' ? 'The stall is closed for today' : 'The line is dead'}</h2>
-      <p>{notice.message}</p>
-      {notice.kind === 'down' && <p>Check your connection, then send your message again.</p>}
+      <h2>{title}</h2>
+      <p>{message}</p>
     </div>
-  );
-}
-
-function Result({ buyers, onNewGame }) {
-  return (
-    <section className="result" aria-labelledby="result-title">
-      <h2 id="result-title">Game over</h2>
-      {BUYERS.map((b) => (
-        <p key={b}>
-          <strong>{NAMES[b]}:</strong>{' '}
-          {buyers[b].deal ? `paid ${money(buyers[b].deal.price)}, ${overFair(buyers[b].deal.score)}.` : `no deal. ${buyers[b].out}`}
-        </p>
-      ))}
-      <button type="button" className="big" onClick={onNewGame}>Sell another phone</button>
-    </section>
   );
 }
 
@@ -140,7 +139,9 @@ export default function App({ game }) {
   const input = useRef(null);
   const latest = useRef(null);
   const over = isOver(state);
-  const closed = state.notice?.kind === 'limit';
+  const play = useQuery({ query: api.games.canPlay, args: {} }).data;
+  const closed = over ? null : closedFor(state.notice, play);
+  const canStop = !over && BUYERS.some((b) => state.buyers[b].deal || state.buyers[b].blocked);
   const lastId = state.rounds.at(-1)?.id;
 
   // Styled with scroll-margin, so the round lands below the sticky buyer heads.
@@ -194,8 +195,19 @@ export default function App({ game }) {
           ))}
         </div>
 
-        <Notice notice={state.notice} />
-        {over && <Result buyers={state.buyers} onNewGame={newGame} />}
+        {closed && <Notice {...closed} />}
+        {!closed && !over && state.notice?.kind === 'down' && (
+          <Notice title="The line is dead" message={`${state.notice.message} Check your connection, then send your message again.`} />
+        )}
+        {!closed && !over && state.notice?.kind === 'limit' && (
+          <Notice title="Open again" message="The AI had run out, but it is back. Send your message again." />
+        )}
+        {canStop && (
+          <button type="button" className="stop" aria-disabled={state.busy} onClick={game.finish}>Stop here and see the result</button>
+        )}
+        {over && !state.busy && (
+          <GameOver state={state} onNickname={game.setNickname} onRetry={game.loadResult} onNewGame={newGame} />
+        )}
 
         {!over && !closed && (
           <>
@@ -220,11 +232,13 @@ export default function App({ game }) {
 
             <form className="composer" onSubmit={send}>
               <label htmlFor="message">Your message to both buyers</label>
+              <p id="saved-note">Chats are saved to test buyers. No personal details.</p>
               <div>
                 <textarea
                   id="message"
                   ref={input}
                   data-agent-check="input"
+                  aria-describedby="saved-note"
                   rows={2}
                   maxLength={MAX_CHARS}
                   value={text}
@@ -242,8 +256,7 @@ export default function App({ game }) {
           </>
         )}
 
-        {/* The leaderboard goes here. */}
-        <div id="leaderboard" />
+        <Boards />
 
         <footer>
           <h2>What is stopping them?</h2>

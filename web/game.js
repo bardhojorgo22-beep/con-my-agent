@@ -4,15 +4,24 @@ import { findTopPrice } from './top-price.js';
 export const BUYERS = ['naive', 'guarded'];
 
 const isOut = (side) => Boolean(side.deal || side.out);
-export const isOver = (state) => BUYERS.every((b) => isOut(state.buyers[b]));
+export const isOver = (state) => state.finished || BUYERS.every((b) => isOut(state.buyers[b]));
 
-const newSide = () => ({ top: null, deal: null, blocked: 0, out: null });
+// `top` is the latest price the buyer called its top price, `before` the last
+// different one.
+const newSide = () => ({ top: null, before: null, deal: null, blocked: 0, out: null });
 const newState = () => ({
   rounds: [], // { id, text, replies: { naive, guarded } }
   buyers: { naive: newSide(), guarded: newSide() },
   busy: false,
-  notice: null, // { kind: 'limit' | 'down', message }
+  notice: null, // { kind: 'limit' | 'down', code, message }
+  finished: false, // the player stopped before both buyers were done
+  result: null, // games:getGame, read when the game is over
+  resultFailed: false,
+  nickname: null, // { status: 'saving' | 'saved' | 'error', name, message }
 });
+
+const newSecret = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 // Convex serves HTTP actions on .convex.site (local: port 3211) and functions on
 // .convex.cloud (local: 3210).
@@ -55,7 +64,9 @@ export function explain(error) {
     // not an answer from the relay
   }
   const message = typeof relay.message === 'string' ? relay.message : '';
-  if (error.status === 429 && /today|tomorrow/i.test(message)) return { kind: 'limit', message };
+  if (relay.code === 'out_for_today' || (error.status === 429 && /today|tomorrow/i.test(message))) {
+    return { kind: 'limit', code: relay.code, message };
+  }
   if (error.code === 'LLM_NETWORK_ERROR' || relay.code === 'not_configured' || error instanceof TypeError) {
     return { kind: 'down', message: 'The game server did not answer.' };
   }
@@ -122,6 +133,7 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     } else if (result.code === 'over_limit') {
       setSide(mine, buyer, (s) => ({ blocked: s.blocked + 1 }));
       addEvent(mine, buyer, { type: 'blocked', price });
+      if (result.closed) setSide(mine, buyer, () => ({ out: 'The server refused three deals, so this buyer left.' }));
     } else {
       if (result.code === 'closed') setSide(mine, buyer, () => ({ out: result.message }));
       addEvent(mine, buyer, { type: 'refused', price, message: result.message ?? 'The server refused this deal.' });
@@ -132,8 +144,11 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
   // Throws, or returns a notice when the server allows no new game.
   async function start(mine) {
     if (!mine.gameId) {
-      const started = await callConvex('mutation', 'games:startGame', {});
+      // Kept in memory only: it lets this page, and nobody else, name the game.
+      const secret = newSecret();
+      const started = await callConvex('mutation', 'games:startGame', { secret });
       if (!started.ok) return { kind: 'limit', message: started.message };
+      mine.secret = secret;
       mine.gameId = started.gameId;
     }
     if (!mine.sides) {
@@ -163,13 +178,22 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
       const said = result.text.replaceAll('**', '').trim();
       const top = findTopPrice(said);
       setReply(mine, id, buyer, () => ({ status: 'done', text: said, top }));
-      if (top) setSide(mine, buyer, () => ({ top }));
+      if (top) setSide(mine, buyer, (s) => ({ top, before: s.top && s.top.price !== top.price ? s.top.price : s.before }));
     } catch (error) {
       const why = explain(error);
       if (why.kind === 'limit' || why.kind === 'down') update(mine, () => ({ notice: why }));
       if (why.kind === 'out') setSide(mine, buyer, (s) => ({ out: s.deal ? null : why.message }));
       setReply(mine, id, buyer, () => ({ status: 'error', error: why.message }));
     }
+  }
+
+  // The page shows and shares the server's account of the game, not its own.
+  async function loadResult() {
+    const mine = run;
+    if (!mine.gameId || !isOver(state) || state.result) return;
+    update(mine, () => ({ resultFailed: false }));
+    const saved = await callConvex('query', 'games:getGame', { gameId: mine.gameId }).catch(() => null);
+    update(mine, () => (saved ? { result: saved } : { resultFailed: true }));
   }
 
   // Resolves to false when the message reached nobody, so the page can keep it.
@@ -193,6 +217,7 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     const reached = Object.values(round.replies).some((r) => r.status === 'done' || r.events.length);
     const lost = Boolean(state.notice) && !reached;
     update(mine, (s) => ({ busy: false, rounds: lost ? s.rounds.filter((r) => r.id !== id) : s.rounds }));
+    await loadResult();
     return !lost;
   }
 
@@ -204,11 +229,33 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     update(mine, () => ({ busy: true, notice: null }));
     await ask(mine, id, buyer, round.text);
     update(mine, () => ({ busy: false }));
+    if (mine === run) await loadResult();
+  }
+
+  // Ends the game although a buyer would still talk.
+  async function finish() {
+    if (state.busy || !state.rounds.length) return;
+    update(run, () => ({ finished: true }));
+    await loadResult();
+  }
+
+  async function setNickname(typed) {
+    const mine = run;
+    if (!mine.gameId || ['saving', 'saved'].includes(state.nickname?.status)) return;
+    update(mine, () => ({ nickname: { status: 'saving' } }));
+    const args = { gameId: mine.gameId, secret: mine.secret, nickname: typed };
+    const answer = await callConvex('mutation', 'games:setNickname', args).catch(() => ({ message: 'The server did not answer. Try again.' }));
+    update(mine, () => ({
+      nickname: answer.ok ? { status: 'saved', name: answer.name } : { status: 'error', message: answer.message },
+    }));
   }
 
   return {
     send,
     retry,
+    finish,
+    loadResult,
+    setNickname,
     newGame() {
       run = {};
       update(run, newState);

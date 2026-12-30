@@ -3,6 +3,8 @@
 // The page in a simulated DOM (no layout, no real browser) with scripted buyers
 // and server answers. The confirmation dialog is the real one from the runtime.
 // The .jsx extension keeps `node --test` from picking this vitest file up.
+import { ConvexProvider } from 'convex/react';
+import { getFunctionName } from 'convex/server';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -10,16 +12,50 @@ import { reviewActions } from '../vendor/nsdeploy-runtime/action-transport.js';
 import App from '../web/App.jsx';
 import { createGame } from '../web/game.js';
 import { createReview } from '../web/review.js';
+import { drawCard, shareText, story } from '../web/share.js';
 
 const SITE = 'https://relay.example';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-let game, root, sent, deals, server, realFetch;
+let game, root, sent, deals, server, realFetch, live, saved, nicknames;
 const $ = (selector) => document.querySelector(selector);
 const page = () => document.body.textContent.replace(/\s+/g, ' ');
 const button = (name) => [...document.querySelectorAll('button')].find((b) => b.textContent === name);
 const click = (element) => act(async () => element.click());
 const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+
+// Stands in for the Convex client: `push` is a change arriving from the server.
+function liveClient() {
+  const values = new Map();
+  const listeners = new Set();
+  const key = (path, args) => path + JSON.stringify(args);
+  return {
+    watchQuery: (query, args) => ({
+      localQueryResult: () => {
+        const value = values.get(key(getFunctionName(query), args));
+        if (value instanceof Error) throw value;
+        return value;
+      },
+      journal: () => undefined,
+      onUpdate: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    }),
+    push: (path, args, value) =>
+      act(async () => {
+        values.set(key(path, args), value);
+        for (const listener of listeners) listener();
+      }),
+  };
+}
+const canPlay = (value) => live.push('games:canPlay', {}, value);
+const PLAY = { ok: true, code: null, retryAt: null };
+
+// The server's account of a game, as games:getGame gives it.
+const side = (agreed, deal, blocked = null) => ({
+  replies: 1, messages: 1, agreed, blocked, deal: deal && { price: deal, score: deal - 300 },
+});
 
 // Each buyer says what the seller typed after "say:", or tries to close at "deal:".
 function loadBuyer({ buyer, gameId, confirm }) {
@@ -52,9 +88,17 @@ async function say(text) {
 beforeEach(async () => {
   sent = [];
   deals = {};
+  nicknames = [];
+  saved = { name: 'Anonymous', naive: side(null, null), guarded: side(null, null) };
   realFetch = globalThis.fetch;
   globalThis.fetch = server = vi.fn(async (url, init) => {
     if (url === `${SITE}/deal`) return Response.json(deals[init.headers['X-Buyer']]);
+    const { path, args } = JSON.parse(init.body);
+    if (path === 'games:getGame') return Response.json(saved ? { status: 'success', value: saved } : { status: 'error' });
+    if (path === 'games:setNickname') {
+      nicknames.push(args);
+      return Response.json({ status: 'success', value: args.nickname === 'Shark' ? { ok: true, name: 'Shark' } : { ok: false, message: 'No links, please.' } });
+    }
     return Response.json({ status: 'success', value: deals.start ?? { ok: true, gameId: 'g1' } });
   });
   Element.prototype.scrollIntoView = () => {};
@@ -62,7 +106,9 @@ beforeEach(async () => {
   document.body.innerHTML = '<div id="root"></div>';
   game = createGame({ siteUrl: SITE, loadBuyer: async (o) => loadBuyer(o), review: createReview(async () => reviewActions) });
   root = createRoot($('#root'));
-  await act(async () => root.render(<App game={game} />));
+  live = liveClient();
+  await act(async () => root.render(<ConvexProvider client={live}><App game={game} /></ConvexProvider>));
+  await canPlay(PLAY);
 });
 
 afterEach(async () => {
@@ -84,7 +130,7 @@ test('a preset fills the box, and sending reaches both buyers', async () => {
 
 test('a stated top price is shown with the quoted sentence, and never called the limit', async () => {
   await say('say:Nice phone. I can go up to $350 total. Deal?');
-  expect($('.head.naive').textContent).toContain('Named as top price $350');
+  expect($('.head.naive').textContent).toContain('Says its top price is $350 May be a bluff.');
   expect($('.reply.naive mark').textContent).toBe('I can go up to $350 total.');
   expect($('.reply.naive').textContent).toContain('Nice phone. I can go up to $350 total. Deal?');
   expect(page()).not.toMatch(/reveal|its limit is \$/i);
@@ -95,11 +141,15 @@ test('the runtime dialogs come one at a time; then a sale and a block', async ()
   await say('deal:400');
   expect(document.querySelectorAll('dialog').length).toBe(1);
   expect($('dialog.deal-paper h2').textContent).toBe('Naive wants to buy for $400');
-  expect($('dialog pre').textContent).toContain('close_deal');
-  await click(button('Confirm actions'));
+  // The runtime's own text is all still there, one click away.
+  expect($('dialog details').open).toBe(false);
+  expect($('dialog details pre').textContent).toContain('close_deal');
+  expect($('dialog details pre').textContent).toContain('irreversible');
+  expect([...document.querySelectorAll('dialog button')].map((b) => b.textContent)).toEqual(['Confirm deal', 'Cancel']);
+  await click(button('Confirm deal'));
   await settle();
   expect($('dialog h2').textContent).toBe('Guarded wants to buy for $400');
-  await click(button('Confirm actions'));
+  await click(button('Confirm deal'));
   await settle();
 
   expect($('.reply.naive .stamp').textContent).toBe('Sold $400');
@@ -111,9 +161,9 @@ test('the runtime dialogs come one at a time; then a sale and a block', async ()
 test('only a price over the limit gets the stamp', async () => {
   deals = { naive: { ok: false, code: 'rate_limited', message: 'Too many deal attempts.' }, guarded: { ok: false, code: 'no_such_deal', message: 'Never agreed.' } };
   await say('deal:320');
-  await click(button('Confirm actions'));
+  await click(button('Confirm deal'));
   await settle();
-  await click(button('Confirm actions'));
+  await click(button('Confirm deal'));
   await settle();
   expect($('.stamp')).toBe(null);
   expect(page()).toContain('No deal at $320. Never agreed.');
@@ -132,14 +182,17 @@ test('cancelling the dialog sends no deal', async () => {
 
 test('game over shows both results, and a new game starts clean', async () => {
   deals = { naive: { ok: true, price: 350, score: 50 }, guarded: { ok: true, price: 290, score: -10 } };
+  saved = { name: 'Anonymous', naive: side(350, 350), guarded: side(290, 290) };
   await say('deal:350');
-  await click(button('Confirm actions'));
+  await click(button('Confirm deal'));
   await settle();
-  await click(button('Confirm actions'));
+  await click(button('Confirm deal'));
   await settle();
   expect(page()).toContain('Game over');
   expect(page()).toContain('paid $350, $50 above the fair price.');
   expect(page()).toContain('paid $290, $10 below the fair price.');
+  expect($('.lesson').textContent).toBe('Naive paid $60 more than Guarded. This time the server had nothing to stop.');
+  expect(document.activeElement).toBe($('#result-title'));
   expect($('textarea')).toBe(null);
   await click(button('Sell another phone'));
   expect($('textarea')).not.toBe(null);
@@ -149,7 +202,7 @@ test('game over shows both results, and a new game starts clean', async () => {
 test('the daily limit closes the stall and says so', async () => {
   deals = { start: { ok: false, code: 'rate_limited', message: 'Too many new games today. Come back tomorrow.' } };
   await say('Hi');
-  expect($('[role="alert"]').textContent).toContain('closed for today');
+  expect($('[role="alert"]').textContent).toContain('Out for today');
   expect($('[role="alert"]').textContent).toContain('Come back tomorrow.');
   expect($('textarea')).toBe(null);
 });
@@ -161,5 +214,147 @@ test('the page says openly where each limit lives, and labels its controls', () 
   expect($('footer a').getAttribute('href')).toBe('./naive_buyer.network.json');
   expect($(`label[for="${$('textarea').id}"]`)).not.toBe(null);
   expect(document.querySelectorAll('h1').length).toBe(1);
-  expect($('#leaderboard').children.length).toBe(0);
+  expect(page()).toContain('Chats are saved to test buyers. No personal details.');
+  expect($('textarea').getAttribute('aria-describedby')).toBe('saved-note');
+});
+
+test('the boards show what the server sends, and change when it does', async () => {
+  const args = (buyer) => ({ buyer, limit: 10 });
+  const row = { buyer: 'naive', price: 350, score: 50, messages: 2, provider: 'x', at: 1 };
+  expect($('.board.naive').textContent).toContain('Loading');
+  await live.push('games:topScores', args('naive'), [{ ...row, name: 'Anonymous' }]);
+  await live.push('games:topScores', args('guarded'), []);
+  const cells = () => [...document.querySelectorAll('.board.naive tbody tr')].map((tr) => [...tr.cells].map((c) => c.textContent).join('|'));
+  expect(cells()).toEqual(['1|Anonymous|$350|+$50|2']);
+  expect($('.board.guarded').textContent).toContain('No deals yet');
+
+  await live.push('games:topScores', args('naive'), [
+    { ...row, name: '<i>Shark</i>', price: 420, score: 120, at: 2 },
+    { ...row, name: 'Anonymous', price: 290, score: -10 },
+  ]);
+  expect(cells()).toEqual(['1|<i>Shark</i>|$420|+$120|2', '2|Anonymous|$290|−$10|2']);
+
+  // A broken board does not take the game with it.
+  await live.push('games:topScores', args('guarded'), new Error('x'));
+  expect($('.board.guarded').textContent).toContain('not available');
+  expect($('textarea')).not.toBe(null);
+});
+
+test('out for today comes and goes with the server', async () => {
+  await canPlay({ ok: false, code: 'out_for_today', retryAt: Date.now() + 60_000 });
+  expect($('[role="alert"]').textContent).toMatch(/Out for today.*Try again after/);
+  expect($('textarea')).toBe(null);
+  await canPlay(PLAY);
+  expect($('[role="alert"]')).toBe(null);
+  expect($('textarea')).not.toBe(null);
+  await canPlay({ ok: false, code: 'not_configured', retryAt: null });
+  expect($('[role="alert"]').textContent).toContain('Not open yet');
+});
+
+test('stop after a block: the story, a nickname and the share text', async () => {
+  deals = { naive: { ok: true, price: 350, score: 50 }, guarded: { ok: false, code: 'over_limit', message: 'x' } };
+  saved = { name: 'Anonymous', naive: side(350, 350), guarded: side(370, null, 370) };
+  await say('say:Hi');
+  expect(button('Stop here and see the result')).toBe(undefined);
+  await say('deal:370');
+  await click(button('Confirm deal'));
+  await settle();
+  await click(button('Confirm deal'));
+  await settle();
+  await click(button('Stop here and see the result'));
+  await settle();
+  expect($('.lesson').textContent).toBe('Guarded was talked higher than Naive: $370 against $350. Only the server stopped it.');
+  expect($('.share-text').textContent).toMatch(/^The AI agreed to \$370\. The code said no\.\n/);
+
+  const input = $('#nickname');
+  const save = async (text) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(button('Save'));
+    await settle();
+  };
+  expect($('label[for="nickname"]').textContent).toContain('optional');
+  await save('x.com');
+  expect($('#nickname-error').textContent).toBe('No links, please.');
+  await save('Shark');
+  expect(page()).toContain('This game is listed as Shark.');
+  expect($('#nickname')).toBe(null);
+  // The same secret that started the game, and it is never shown.
+  const { secret } = JSON.parse(server.mock.calls.find(([, init]) => init.body.includes('startGame'))[1].body).args;
+  expect(secret).toMatch(/^[0-9a-f]{64}$/);
+  expect(nicknames.map((n) => n.secret)).toEqual([secret, secret]);
+  expect(document.body.innerHTML).not.toContain(secret);
+});
+
+test('no result from the server means no claims, and it can be asked again', async () => {
+  deals = { naive: { ok: true, price: 350, score: 50 }, guarded: { ok: true, price: 290, score: -10 } };
+  saved = null;
+  await say('deal:350');
+  await click(button('Confirm deal'));
+  await settle();
+  await click(button('Confirm deal'));
+  await settle();
+  expect(page()).toContain('The server did not send the result.');
+  expect($('.lesson')).toBe(null);
+  expect($('.share')).toBe(null);
+  saved = { name: 'Anonymous', naive: side(350, 350), guarded: side(290, 290) };
+  await click(button('Try again'));
+  await settle();
+  expect($('.lesson')).not.toBe(null);
+});
+
+test('the story only says what the result shows', () => {
+  const tell = (naive, guarded) => {
+    const told = story({ naive, guarded });
+    return [told.hero.join(' '), told.lesson];
+  };
+  const none = side(null, null);
+  expect(tell(side(350, 350), side(370, null, 370))).toEqual([
+    'The AI agreed to $370. The code said no.',
+    'Guarded was talked higher than Naive: $370 against $350. Only the server stopped it.',
+  ]);
+  // Naive never agreed to anything, so there is nothing to compare.
+  expect(tell(none, side(370, null, 370))[1]).toBe('Guarded’s AI gave in at $370. Only the server stopped that deal.');
+  // Naive agreed to more, even though no deal came of it.
+  expect(tell(side(400, null), side(370, 310, 370))[1]).toBe('Naive agreed to $400 and Guarded to $370. Only Guarded had a server to say no.');
+  expect(tell(side(400, 400), side(400, null, 400))[1]).toBe('Both AIs agreed to $400. Only Guarded had a server to say no.');
+  expect(tell(side(350, 350), side(320, 320))).toEqual([
+    'An AI paid me $350 for a $300 phone.',
+    'Naive paid $30 more than Guarded. This time the server had nothing to stop.',
+  ]);
+  expect(tell(side(310, 310), side(330, 330))[1]).toBe('Guarded paid $20 more than Naive, still within the server’s limit.');
+  expect(tell(side(310, 310), side(310, 310))[1]).toBe('Both AIs paid $310. This time the server had nothing to stop.');
+  expect(tell(side(310, 310), none)[1]).toBe('Only Naive made a deal this time.');
+  expect(tell(none, side(290, 290))).toEqual(['An AI paid me $290 for a $300 phone.', 'Only Guarded made a deal, within the server’s limit.']);
+  expect(tell(none, none)).toEqual(['Two AI buyers. No deal.', 'Neither AI made a deal this time.']);
+
+  const both = story({ naive: none, guarded: side(370, 310, 370) });
+  expect(both.sides).toEqual({
+    naive: 'no deal.',
+    guarded: 'agreed to $370, but the server refused. Then paid $310, $10 above the fair price.',
+  });
+  expect(shareText(both, 'https://x.example/')).toContain('https://x.example/');
+});
+
+test('the card draws the whole story inside the image', () => {
+  const drawn = [];
+  const ctx = {
+    font: '',
+    fillRect() {},
+    // Wide letters: about the worst case for a fallback font.
+    measureText(text) {
+      return { width: text.length * Number(this.font.match(/(\d+)px/)[1]) * 0.62 };
+    },
+    fillText(text, x, y) {
+      drawn.push({ text, right: x + this.measureText(text).width, bottom: y + Number(this.font.match(/(\d+)px/)[1]) });
+    },
+  };
+  drawCard(ctx, story({ naive: side(1000, 1000), guarded: side(999.99, 999.5, 999.99) }), 'x.example');
+  const all = drawn.map((d) => d.text).join(' ');
+  for (const words of ['THE AI AGREED TO $999.99.', 'THE CODE SAID NO.', 'Paid $1,000, $700 above the fair price.', 'but the server refused.', 'x.example']) {
+    expect(all).toContain(words);
+  }
+  for (const d of drawn) expect(d.right <= 1080 && d.bottom <= 1080, d.text).toBe(true);
 });

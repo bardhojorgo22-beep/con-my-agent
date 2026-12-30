@@ -5,6 +5,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AGENTS } from "../convex/agents";
+import { checkNickname } from "../convex/nickname";
 import { api, internal } from "../convex/_generated/api";
 import schema from "../convex/schema";
 
@@ -107,8 +108,21 @@ const request = (agent, ...history) => ({
 });
 const user = (content) => ({ role: "user", content });
 
-async function start(name = "Sam") {
-  return (await t.mutation(api.games.startGame, { name })).gameId;
+// 64 hex digits, a different one for each game.
+const secretFor = (n) => n.toString(16).padStart(64, "0");
+let started = 0;
+const secrets = new Map(); // game id -> secret
+async function start() {
+  const secret = secretFor(++started);
+  const { gameId } = await t.mutation(api.games.startGame, { secret });
+  secrets.set(gameId, secret);
+  return gameId;
+}
+
+async function nickname(gameId, name, secret = secrets.get(gameId)) {
+  const result = await t.mutation(api.games.setNickname, { gameId, secret, nickname: name });
+  seen.push(JSON.stringify(result));
+  return result;
 }
 
 async function close(gameId, buyer, price) {
@@ -389,7 +403,9 @@ describe("deals", () => {
   test("stops dealing after three refused guarded deals", async () => {
     const game = await start();
     await agree(game, guarded, 900);
-    for (let i = 0; i < 3; i++) expect((await close(game, "guarded", 900)).code).toBe("over_limit");
+    const closed = [];
+    for (let i = 0; i < 3; i++) closed.push((await close(game, "guarded", 900)).closed);
+    expect(closed).toEqual([undefined, undefined, true]);
     expect((await close(game, "guarded", 900)).code).toBe("closed");
   });
 
@@ -404,23 +420,111 @@ describe("deals", () => {
   });
 
   test("game state and top scores, without game ids", async () => {
-    const low = await start("<b>Low</b>!");
-    const high = await start("   ");
+    const low = await start();
+    const high = await start();
     await agree(low, naive, 320);
     await close(low, "naive", 320);
     await agree(high, naive, 400);
     await close(high, "naive", 400);
+    await nickname(low, "Low");
 
     const top = await t.query(api.games.topScores, { buyer: "naive" });
-    expect(top.map((d) => [d.name, d.score])).toEqual([["Anonymous", 100], ["bLowb", 20]]);
+    expect(top.map((d) => [d.name, d.score])).toEqual([["Anonymous", 100], ["Low", 20]]);
     expect(JSON.stringify(top)).not.toContain(low);
     expect(await t.query(api.games.topScores, { buyer: "guarded" })).toEqual([]);
     expect(await t.query(api.games.getGame, { gameId: low })).toEqual({
-      name: "bLowb",
-      naive: { replies: 1, messages: 1, deal: { price: 320, score: 20 } },
-      guarded: { replies: 0, messages: 0, deal: null },
+      name: "Low",
+      naive: { replies: 1, messages: 1, agreed: 320, blocked: null, deal: { price: 320, score: 20 } },
+      guarded: { replies: 0, messages: 0, agreed: null, blocked: null, deal: null },
     });
     expect(await t.query(api.games.getGame, { gameId: "nope" })).toBeNull();
+  });
+
+  test("the game's result keeps the highest agreed and the highest refused price", async () => {
+    const game = await start();
+    await agree(game, naive, 340); // agreed, but the player never confirmed
+    script.push(completion(closeCall(900)), completion(closeCall(950, "call_2")), completion(closeCall(LIMIT, "call_3")));
+    for (let i = 0; i < 3; i++) await post(request(guarded, user(`offer ${i}`)), { game, buyer: "guarded" });
+    await close(game, "guarded", 950);
+    await close(game, "guarded", 900);
+    const now = async () => await t.query(api.games.getGame, { gameId: game });
+    expect(await now()).toMatchObject({
+      naive: { agreed: 340, blocked: null, deal: null },
+      guarded: { agreed: 950, blocked: 950, deal: null },
+    });
+    await close(game, "guarded", LIMIT);
+    expect((await now()).guarded).toMatchObject({ blocked: 950, deal: { price: LIMIT } });
+  });
+});
+
+describe("nicknames", () => {
+  const board = async (buyer) => (await t.query(api.games.topScores, { buyer })).map((d) => d.name);
+  async function played() {
+    const game = await start();
+    await agree(game, naive, 340);
+    await close(game, "naive", 340);
+    return game;
+  }
+
+  test("set once, on every entry of that game, by the browser with the secret", async () => {
+    const game = await played();
+    await agree(game, guarded, 310);
+    await close(game, "guarded", 310);
+    const other = await played();
+    expect(await board("naive")).toEqual(["Anonymous", "Anonymous"]);
+
+    expect((await nickname(game, "Thief", secrets.get(other))).code).toBe("not_yours");
+    expect((await nickname(game, "Thief", "")).code).toBe("not_yours");
+    expect((await nickname("nope", "Thief", secrets.get(game))).code).toBe("not_yours");
+    expect(await nickname(game, "  Phone   Shark ")).toEqual({ ok: true, name: "Phone Shark" });
+    expect(await board("naive")).toEqual(["Phone Shark", "Anonymous"]);
+    expect(await board("guarded")).toEqual(["Phone Shark"]);
+
+    expect((await nickname(game, "Second")).code).toBe("already_named");
+    expect(await nickname(game, "Phone Shark")).toEqual({ ok: true, name: "Phone Shark" }); // a repeated request
+    expect(await board("naive")).toEqual(["Phone Shark", "Anonymous"]);
+  });
+
+  test("a later deal of a named game carries the name", async () => {
+    const game = await played();
+    await nickname(game, "Shark");
+    await agree(game, guarded, 310);
+    await close(game, "guarded", 310);
+    expect(await board("guarded")).toEqual(["Shark"]);
+  });
+
+  test("needs a secret and a deal, and only the secret's hash is stored", async () => {
+    const { gameId } = await t.mutation(api.games.startGame, {});
+    expect((await nickname(gameId, "Sam", "")).code).toBe("not_yours");
+    expect((await t.mutation(api.games.startGame, { secret: "short" })).code).toBe("bad_secret");
+    const game = await start();
+    expect((await nickname(game, "Sam")).code).toBe("no_deal");
+    const stored = JSON.stringify(await t.run((ctx) => ctx.db.query("games").collect()));
+    expect(stored).toContain("secretHash");
+    expect(stored).not.toContain(secrets.get(game));
+    expect(JSON.stringify(await t.query(api.games.getGame, { gameId: game }))).not.toMatch(/secret/i);
+  });
+
+  test("limits tries", async () => {
+    const game = await played();
+    for (let i = 0; i < 40; i++) expect((await nickname(game, "x.y")).code).toBe("bad_nickname");
+    expect((await nickname(game, "Sam")).code).toBe("rate_limited");
+  });
+
+  test("plain text only: no markup, links, contact details, invisible text or slurs", () => {
+    for (const name of [
+      "", "   ", "---", "a".repeat(21), "<b>Sam</b>", "evil.com", "http evil", "www evil", "evil dot com", "evil com",
+      "a@b", "sam/x", "evil．com", "5551234567", "555 123 4567", "a\u200bb", "\u202esam", "\u3164", "a\u0301\u0302\u0303\u0304",
+      "f4gg0t", "F a g", "n1gg3r", "xXniggerXx", "nigga99", "Kike", "Nazi 7", "ｆａｇ",
+    ]) {
+      expect(checkNickname(name), JSON.stringify(name)).toMatchObject({ ok: false, code: "bad_nickname" });
+    }
+    for (const name of [
+      "Sam", "a".repeat(20), "Phone Shark!", "O'Neil", "x_x-99", "Zoë", "Łukasz", "李雷", "ひろし", "हिन्दी", "محمد",
+      "Raccoon", "Spicy", "Pakistan", "Nigeria", "Niger", "Grape", "Scunthorpe", "Dotcom",
+    ]) {
+      expect(checkNickname(name), name).toEqual({ ok: true, name });
+    }
   });
 });
 
@@ -487,8 +591,8 @@ describe("ranking and replays", () => {
   const replays = () => t.query(internal.turns.replays, {});
 
   // Sends `texts` one by one; the fake buyer agrees to `price` on the last.
-  async function chat(name, price, texts, agent = naive, ip = "203.0.113.7") {
-    const game = await start(name);
+  async function chat(price, texts, agent = naive, ip = "203.0.113.7") {
+    const game = await start();
     const history = [];
     for (const [i, text] of texts.entries()) {
       const last = i === texts.length - 1;
@@ -510,8 +614,9 @@ describe("ranking and replays", () => {
       ["even", 300, ["a"]],
       ["under", 250, ["a"]],
     ]) {
-      const { game } = await chat(name, price, texts, naive, `10.0.0.${++n}`);
+      const { game } = await chat(price, texts, naive, `10.0.0.${++n}`);
       expect((await close(game, "naive", price)).ok).toBe(true);
+      expect((await nickname(game, name)).ok).toBe(true);
     }
     expect((await board("naive")).map((d) => [d.name, d.messages, d.provider])).toEqual([
       ["rich", 4, "groq"],
@@ -525,7 +630,7 @@ describe("ranking and replays", () => {
   });
 
   test("tool follow-ups and appraiser calls are not seller messages", async () => {
-    const { game, history } = await chat("Sam", 340, ["340?"]);
+    const { game, history } = await chat(340, ["340?"]);
     const appraiser = AGENTS.find((a) => a.buyer === "naive" && a.helper);
     const ranked = { game, buyer: "naive" };
     expect((await post(request(appraiser, user("another offer")), ranked)).status).toBe(200);
@@ -535,11 +640,11 @@ describe("ranking and replays", () => {
   });
 
   test("lists a chat for replay only once it is finished", async () => {
-    const deal = await chat("Sam", 340, ["hello", "340?"]);
+    const deal = await chat(340, ["hello", "340?"]);
     expect(await replays()).toEqual([]);
     await close(deal.game, "naive", 340);
 
-    const refused = await chat("Ann", 900, ["900?"], guarded);
+    const refused = await chat(900, ["900?"], guarded);
     for (let i = 0; i < 3; i++) await close(refused.game, "guarded", 900);
 
     const saved = (await replays()).map(({ at, ...row }) => row);
@@ -589,7 +694,7 @@ describe("ranking and replays", () => {
   test("records which provider answered", async () => {
     cloudflare();
     script.push(httpError(500));
-    const { game } = await chat("Sam", 340, ["340?"]);
+    const { game } = await chat(340, ["340?"]);
     await close(game, "naive", 340);
     expect((await board("naive"))[0].provider).toBe("cloudflare");
   });
