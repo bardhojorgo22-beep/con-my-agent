@@ -156,8 +156,10 @@ export const closeDeal = mutation({
       const limit = guardedLimitOf(record);
       if (limit === null) return refuse("unavailable", "The guarded buyer cannot make deals right now.");
       if (price > limit) {
-        await take(ctx, [refused, REFUSED_DEALS]);
-        await ctx.db.insert("refusals", { gameId, price });
+        // The wall counts a price once a game: sending it again is not another yes.
+        const again = chat?.refused?.includes(price);
+        await take(ctx, again ? [refused] : [refused, REFUSED_DEALS]);
+        if (!again) await ctx.db.insert("refusals", { gameId, price });
         const closed = await isFull(ctx, refused);
         if (chat) {
           await ctx.db.patch("chats", chat._id, {

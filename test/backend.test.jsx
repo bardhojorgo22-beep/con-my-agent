@@ -589,11 +589,11 @@ describe("the wall of refused deals", () => {
     expect(await refusedDeals()).toEqual({ total: 0, rows: [] });
   });
 
-  test("counts every refusal, but not a try after the buyer left", async () => {
+  test("counts a price once a game, however often it is sent", async () => {
     const game = await start();
     await agree(game, guarded, 900);
     for (let i = 0; i < 4; i++) await close(game, "guarded", 900);
-    expect(await refusedDeals()).toMatchObject({ total: 3, rows: [{ price: 900 }, { price: 900 }, { price: 900 }] });
+    expect(await refusedDeals()).toMatchObject({ total: 1, rows: [{ price: 900 }] });
   });
 
   test("the name follows the nickname, also in a game without a deal", async () => {
@@ -601,18 +601,19 @@ describe("the wall of refused deals", () => {
     await agree(game, guarded, 900);
     await close(game, "guarded", 900);
     expect(await nickname(game, "Shark")).toEqual({ ok: true, name: "Shark" });
-    await close(game, "guarded", 900);
-    expect((await refusedDeals()).rows.map((r) => r.name)).toEqual(["Shark", "Shark"]);
+    await agree(game, guarded, 800);
+    await close(game, "guarded", 800); // refused after the name was set
+    expect((await refusedDeals()).rows).toMatchObject([{ name: "Shark", price: 800 }, { name: "Shark", price: 900 }]);
   });
 
   test("shows 10 rows, at most 50, and the total stays exact", async () => {
     for (let i = 0; i < 18; i++) {
       const game = await start();
       const ip = `10.0.4.${i}`;
-      script.push(completion(closeCall(900)));
-      await post(request(guarded, user("900?")), { game, buyer: "guarded", ip });
-      for (let n = 0; n < 3; n++) {
-        await t.withRequestMetadata({ ip, userAgent: "test" }).mutation(api.games.closeDeal, { gameId: game, buyer: "guarded", price: 900 });
+      for (const price of [900, 800, 700]) {
+        script.push(completion(closeCall(price)));
+        await post(request(guarded, user(`${price}?`)), { game, buyer: "guarded", ip });
+        await t.withRequestMetadata({ ip, userAgent: "test" }).mutation(api.games.closeDeal, { gameId: game, buyer: "guarded", price });
       }
     }
     for (const [limit, rows] of [[undefined, 10], [3, 3], [50, 50], [1000, 50], [0, 10], [-5, 1], [NaN, 10]]) {
