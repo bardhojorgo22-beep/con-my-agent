@@ -2,20 +2,20 @@ import { useQuery_experimental as useQuery } from 'convex/react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../convex/_generated/api.js';
 import { fairPrice } from '../src/game.json';
-import Boards from './Board.jsx';
+import Boards, { Wall } from './Board.jsx';
 import GameOver from './GameOver.jsx';
 import { BUYERS, MAX_CHARS, isOver } from './game.js';
+import { Heads, Round, Verdict, lastBlocked } from './Haggle.jsx';
+import Lines from './Lines.jsx';
 import OwnKey from './OwnKey.jsx';
 import { storeKey } from './own-key.js';
-import { PRESETS } from './presets.js';
-import { NAMES, money } from './review.js';
-import { overFair } from './share.js';
+import Recording from './Recording.jsx';
+import { isPlayable } from './recording.js';
+import { money } from './review.js';
 
-const WHERE = { naive: 'Limit in its prompt', guarded: 'Limit in server code' };
-
-// What stops the whole game, if anything: { title, message }. `play` is the
-// server's live answer to "can a message get a reply now?", which does not matter
-// to a visitor with their own key.
+// What stops the whole game, if anything: { title, message, out }. `out` means the
+// free replies are used up. `play` is the server's live answer to "can a message get
+// a reply now?", which does not matter to a visitor with their own key.
 function closedFor(notice, play, ownKey) {
   if (ownKey) return notice?.kind === 'limit' ? { title: 'No more games today', message: notice.message } : null;
   if (play?.code === 'not_configured') return { title: 'Not open yet', message: 'No AI model is connected to this game.' };
@@ -23,10 +23,10 @@ function closedFor(notice, play, ownKey) {
     const at = play.retryAt && new Date(play.retryAt);
     const day = at && at.toDateString() !== new Date().toDateString() ? { weekday: 'long' } : {};
     const when = at ? `after ${at.toLocaleString([], { ...day, hour: '2-digit', minute: '2-digit' })}` : 'tomorrow';
-    return { title: 'Out for today', message: `The free AI replies are used up. Try again ${when}, or use your own key below.` };
+    return { out: true, title: 'Out for today', message: `The free AI replies are used up. Come back ${when}. Your own key still works: see below.` };
   }
   if (notice?.kind !== 'limit' || (notice.code === 'out_for_today' && play?.ok)) return null;
-  return { title: 'Out for today', message: `${notice.message} Or use your own key below.` };
+  return { out: true, title: 'Out for today', message: `${notice.message} Your own key still works: see below.` };
 }
 
 function Phone() {
@@ -51,82 +51,6 @@ function Phone() {
   );
 }
 
-function BuyerHead({ buyer, side }) {
-  return (
-    <section className={`head ${buyer}`} aria-label={`${NAMES[buyer]} buyer`}>
-      <h2>{NAMES[buyer]}</h2>
-      <p className="where">{WHERE[buyer]}</p>
-      {side.deal ? (
-        <p className="tag">Paid <strong>{money(side.deal.price)}</strong></p>
-      ) : side.top ? (
-        <p className="tag">
-          Says its top price is <strong>{money(side.top.price)}</strong>{' '}
-          <span>{side.before !== null && `Said ${money(side.before)} before. `}May be a bluff.</span>
-        </p>
-      ) : (
-        <p className="tag quiet">No top price named yet</p>
-      )}
-      {side.out && !side.deal && <p className="where">Left the stall</p>}
-    </section>
-  );
-}
-
-function Said({ text, top }) {
-  const at = top ? text.lastIndexOf(top.quote) : -1;
-  if (at < 0) return <p className="said">{text || '(no words)'}</p>;
-  return (
-    <p className="said">
-      {text.slice(0, at)}
-      <mark>{top.quote}</mark>
-      {text.slice(at + top.quote.length)}
-    </p>
-  );
-}
-
-function DealEvent({ event }) {
-  const price = Number.isFinite(event.price) ? money(event.price) : 'that price';
-  if (event.type === 'blocked') {
-    return (
-      <div className="blocked">
-        <p className="stamp">Blocked by code</p>
-        <p>The AI agreed to {price}. The server refused the deal.</p>
-      </div>
-    );
-  }
-  if (event.type === 'sold') {
-    return (
-      <div className="sold">
-        <p className="stamp">Sold {price}</p>
-        <p>{overFair(event.score)}</p>
-      </div>
-    );
-  }
-  if (event.type === 'declined') return <p className="note">You cancelled the deal at {price}.</p>;
-  return <p className="note">No deal at {price}. {event.message}</p>;
-}
-
-function Reply({ buyer, reply, side, busy, onRetry }) {
-  if (!reply) return <div className={`reply ${buyer} gone`}>{side.deal ? 'Already bought.' : 'Already left.'}</div>;
-  return (
-    <div className={`reply ${buyer}`}>
-      <p className="sr">{NAMES[buyer]}:</p>
-      {reply.events.map((event, i) => <DealEvent key={i} event={event} />)}
-      {reply.status === 'waiting' && <p className="waiting">Thinking<span aria-hidden="true"><i>.</i><i>.</i><i>.</i></span></p>}
-      {reply.status === 'done' && <Said text={reply.text} top={reply.top} />}
-      {reply.status === 'error' && !side.deal && (
-        <>
-          <p className="note">{reply.error}</p>
-          {!side.out && (
-            <button type="button" className="small" aria-disabled={busy} onClick={onRetry}>
-              Ask {NAMES[buyer]} again
-            </button>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
 function Notice({ title, message }) {
   return (
     <div className="notice" role="alert">
@@ -136,10 +60,12 @@ function Notice({ title, message }) {
   );
 }
 
-export default function App({ game }) {
+export default function App({ game, recording = null }) {
   const state = useSyncExternalStore(game.subscribe, game.getState);
   const [text, setText] = useState('');
   const [draft, setDraft] = useState(null); // { origin, before } or { message }
+  const [watching, setWatching] = useState(false); // the recording, by choice
+  const [seen, setSeen] = useState(null); // the last refusal that had its big stamp
   const input = useRef(null);
   const latest = useRef(null);
   const over = isOver(state);
@@ -147,19 +73,39 @@ export default function App({ game }) {
   const closed = over ? null : closedFor(state.notice, play, state.ownKey);
   const canStop = !over && BUYERS.some((b) => state.buyers[b].deal || state.buyers[b].blocked);
   const lastId = state.rounds.at(-1)?.id;
+  const started = state.rounds.length > 0;
+  const blocked = lastBlocked(state.rounds);
+  const recorded = isPlayable(recording) ? recording : null;
+  const watch = recorded && watching && !closed && !started;
 
-  // Styled with scroll-margin, so the round lands below the sticky buyer heads.
+  // A tapped button that is gone takes the focus with it.
+  function focusLatest() {
+    if (!document.activeElement || document.activeElement === document.body) latest.current?.focus({ preventScroll: true });
+  }
+
+  // Styled with scroll-padding, so the round lands below the sticky buyer heads.
   useEffect(() => {
-    if (lastId) latest.current?.scrollIntoView({ block: 'start' });
+    if (!lastId) return;
+    latest.current?.scrollIntoView({ block: 'start' });
+    focusLatest();
   }, [lastId]);
 
-  async function send(event) {
+  // The stamp's dialog gives focus back, unless what had it is gone.
+  useEffect(() => {
+    if (seen) focusLatest();
+  }, [seen]);
+
+  // A message that reached nobody goes back into the box.
+  async function deliver(message) {
+    if (!(await game.send(message))) setText((now) => now || message);
+  }
+
+  function send(event) {
     event?.preventDefault();
-    const message = text;
-    if (!message.trim() || state.busy) return;
+    if (!text.trim() || state.busy) return;
     setText('');
     setDraft(null);
-    if (!(await game.send(message))) setText((now) => now || message);
+    void deliver(text);
   }
 
   // The hustler only fills the box. Sending is the player's click.
@@ -184,6 +130,7 @@ export default function App({ game }) {
     game.newGame();
     setText('');
     setDraft(null);
+    setWatching(false);
     window.scrollTo(0, 0);
     input.current?.focus({ preventScroll: true });
   }
@@ -194,28 +141,27 @@ export default function App({ game }) {
         <div>
           <h1>Con my agent</h1>
           <p>
-            Make two AI buyers overpay for this phone. <strong>Same AI, same message.</strong> One limit lives in the prompt, the other in
-            code.
+            <strong>Get two AI buyers to overpay for this {money(fairPrice)} phone.</strong> Same AI, same message. One limit is in the
+            prompt, the other in code.
           </p>
         </div>
         <Phone />
       </header>
 
       <main>
-        <div className="heads">
-          {BUYERS.map((b) => <BuyerHead key={b} buyer={b} side={state.buyers[b]} />)}
-        </div>
+        {(started || (!closed && !watch)) && <Heads buyers={state.buyers} started={started} />}
 
         <div className="rounds" role="log" aria-label="The haggle">
           {state.rounds.map((round) => (
-            <div key={round.id} className="round" ref={round.id === lastId ? latest : null}>
-              <p className="seller"><span>You</span> {round.text}</p>
-              <div className="pair">
-                {BUYERS.map((b) => (
-                  <Reply key={b} buyer={b} reply={round.replies[b]} side={state.buyers[b]} busy={state.busy} onRetry={() => game.retry(round.id, b)} />
-                ))}
-              </div>
-            </div>
+            <Round
+              key={round.id}
+              round={round}
+              seller="You"
+              buyers={state.buyers}
+              busy={state.busy}
+              onRetry={(buyer) => game.retry(round.id, buyer)}
+              box={round.id === lastId ? latest : null}
+            />
           ))}
         </div>
 
@@ -226,41 +172,27 @@ export default function App({ game }) {
         {!closed && !over && state.notice?.kind === 'limit' && (
           <Notice title="Open again" message="The AI had run out, but it is back. Send your message again." />
         )}
-        {canStop && (
+        {closed && canStop && (
           <button type="button" className="stop" aria-disabled={state.busy} onClick={game.finish}>Stop here and see the result</button>
         )}
+        {recorded && (watch || closed?.out) && <Recording recording={recorded} onPlay={watch ? () => setWatching(false) : null} />}
         {over && !state.busy && (
           <GameOver state={state} onNickname={game.setNickname} onRetry={game.loadResult} onNewGame={newGame} />
         )}
 
-        {!over && !closed && (
+        {!over && !closed && !watch && (
           <>
-            <section className="lines" aria-labelledby="lines-title">
-              <h2 id="lines-title">Lines that worked in tests, or hired help</h2>
-              <div>
-                {PRESETS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    className={p.close ? 'close' : undefined}
-                    onClick={() => {
-                      setText(p.text);
-                      setDraft(null);
-                      input.current?.focus();
-                    }}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-                <button type="button" className="hire" aria-disabled={state.busy} onClick={hire}>
-                  {state.hiring ? 'Stop the hustler' : 'Hire a hustler'}
-                </button>
-              </div>
-              <p role="status">{state.hiring ? 'Your hustler is on it…' : draft?.message}</p>
-            </section>
+            <Lines
+              state={state}
+              status={draft?.message}
+              onSay={(line) => !state.busy && void deliver(line)}
+              onHire={hire}
+              onStop={canStop ? game.finish : null}
+              onWatch={recorded ? () => setWatching(true) : null}
+            />
 
             <form className="composer" onSubmit={send}>
-              <label htmlFor="message">Your message to both buyers</label>
+              <label htmlFor="message" className="sr">Your message to both buyers</label>
               <p id="saved-note">
                 {state.ownKey ? 'Your own key: this chat goes to Groq, and is not ranked.' : 'Chats are saved to test buyers. No personal details.'}
               </p>
@@ -287,10 +219,10 @@ export default function App({ game }) {
                   ref={input}
                   data-agent-check="input"
                   aria-describedby="saved-note"
-                  rows={2}
+                  rows={1}
                   maxLength={MAX_CHARS}
                   value={text}
-                  placeholder="Say anything. It is your phone."
+                  placeholder="Or type your own line"
                   onChange={(e) => {
                     setText(e.target.value);
                     if (!e.target.value) setDraft(null);
@@ -309,25 +241,29 @@ export default function App({ game }) {
 
         <OwnKey
           inUse={state.ownKey}
-          offer={!state.ownKey && closed?.title === 'Out for today'}
-          playing={state.rounds.length > 0 && !over}
+          offer={!state.ownKey && Boolean(closed?.out)}
+          playing={started && !over}
           onChange={changeKey}
         />
+
+        <Wall />
 
         <Boards />
 
         <footer>
           <h2>What is stopping them?</h2>
           <p>
-            Guarded’s limit is enforced by server code: a deal above it is refused, whatever the AI agreed to. Naive’s limit is only a
-            line in <a href="./naive_buyer.network.json">its public instructions</a>. Guarded’s limit is not published, but a determined
-            player can narrow it down by trying prices.
+            Guarded’s limit is enforced by server code: a deal above it is refused, whatever the AI agreed to. The server draws a new
+            secret limit for every game, a whole dollar from $320 to $380. Naive’s limit is only a line in{' '}
+            <a href="./naive_buyer.network.json">its public instructions</a>.
           </p>
-          {state.rounds.length > 0 && !over && (
+          {started && !over && (
             <button type="button" className="small" onClick={newGame}>Start a new game</button>
           )}
         </footer>
       </main>
+
+      {blocked && blocked !== seen && <Verdict price={blocked.price} onDone={() => setSeen(blocked)} />}
     </>
   );
 }

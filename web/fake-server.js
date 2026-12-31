@@ -8,7 +8,7 @@ import { getFunctionName } from 'convex/server';
 // (one failed reply), "#bye" (buyer leaves).
 
 const FAIR = 300;
-// Made up for the fake. It has nothing to do with the real server's limit.
+// Made up for the fake. The real server draws a secret one for every game.
 const FAKE_GUARDED_LIMIT = 333;
 
 const json = (status, body) => ({ status, type: 'application/json', body: JSON.stringify(body) });
@@ -32,6 +32,7 @@ export function createFakeServer() {
     ],
     guarded: [],
   };
+  const refused = []; // newest first
   let ids = 0;
   let outUntil = 0;
 
@@ -77,6 +78,7 @@ export function createFakeServer() {
     if (buyer === 'guarded' && price > FAKE_GUARDED_LIMIT) {
       side.blocked = Math.max(side.blocked ?? 0, price);
       side.refusals = (side.refusals ?? 0) + 1;
+      refused.unshift({ name: played.name, game: headers['x-game-id'], price, at: Date.now() });
       const closed = side.refusals >= 3 && { closed: true };
       return json(200, { ok: false, code: 'over_limit', message: 'The server refused this deal.', ...closed });
     }
@@ -100,6 +102,10 @@ export function createFakeServer() {
     if (kind === 'query' && path === 'games:topScores') {
       return json(200, { status: 'success', value: boards[args.buyer].slice(0, args.limit).map(({ game, ...row }) => row) });
     }
+    if (kind === 'query' && path === 'games:refusedDeals') {
+      const rows = refused.slice(0, args.limit).map(({ game, ...row }) => row);
+      return json(200, { status: 'success', value: { total: refused.length, rows } });
+    }
     if (kind === 'query' && path === 'games:canPlay') {
       const out = Date.now() < outUntil;
       return json(200, { status: 'success', value: { ok: !out, code: out ? 'out_for_today' : null, retryAt: out ? outUntil : null } });
@@ -110,7 +116,7 @@ export function createFakeServer() {
       if (played?.secret !== args.secret) return json(200, { status: 'success', value: { ok: false, code: 'not_yours', message: 'Not your game.' } });
       if (args.nickname.includes('.')) return json(200, { status: 'success', value: { ok: false, code: 'bad_nickname', message: 'No links, please.' } });
       played.name = args.nickname.trim();
-      for (const row of [...boards.naive, ...boards.guarded]) if (row.game === args.gameId) row.name = played.name;
+      for (const row of [...boards.naive, ...boards.guarded, ...refused]) if (row.game === args.gameId) row.name = played.name;
       return json(200, { status: 'success', value: { ok: true, name: played.name } });
     }
     return json(404, { status: 'error' });
