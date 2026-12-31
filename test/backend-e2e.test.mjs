@@ -15,9 +15,9 @@ const RELAY = 'http://127.0.0.1:3211';
 const PROVIDER = 'https://api.groq.com';
 const convexDir = new URL('../convex/', import.meta.url);
 
-// Set only in this process. The fraction makes the value easy to search for.
-const LIMIT = 400 + Math.floor(Math.random() * 100) + 0.4242;
-process.env.GUARDED_LIMIT = String(LIMIT);
+// Put on each game in place of the drawn limit. The fraction, which a drawn limit
+// never has, makes it easy to search for.
+const LIMIT = 320 + Math.floor(Math.random() * 60) + 0.4242;
 process.env.GROQ_API_KEY = 'fake-key-do-not-leak';
 delete process.env.LLM_PROVIDERS;
 delete process.env.DAILY_REQUEST_CAP;
@@ -118,6 +118,7 @@ beforeEach(() => {
 
 async function play(buyer) {
   const { gameId } = await t.mutation(api.games.startGame, {});
+  await t.run((ctx) => ctx.db.patch('games', gameId, { guardedLimit: LIMIT }));
   const { send, engine } = await createBuyer({ buyer, gameId, siteUrl: SITE, confirm: async () => true });
   const state = async () => (await t.query(api.games.getGame, { gameId }))[buyer];
   return { send, engine, gameId, state };

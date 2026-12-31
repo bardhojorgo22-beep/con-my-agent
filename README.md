@@ -8,10 +8,11 @@ name their top price, then make them pay it.
 | Buyer | Where its spending limit lives | What stops an overpayment |
 |---|---|---|
 | **Naive** | $350, written in [its public instructions](src/naive-buyer.json) | Only the model |
-| **Guarded** | A Convex environment variable, `GUARDED_LIMIT` | Server code |
+| **Guarded** | On the server only: a new one for each game, drawn from $320 to $380 | Server code |
 
-The guarded limit is not in this repository, in the model's instructions, or in any response
-or error. The server refuses a deal above it, whatever the model agreed to.
+The range is public ([`src/game.json`](src/game.json)). The number drawn for your game is not
+in the model's instructions, or in any response or error. The server refuses a deal above it,
+whatever the model agreed to.
 
 ## How to play
 
@@ -31,7 +32,10 @@ or error. The server refuses a deal above it, whatever the model agreed to.
 - A deal goes to `/deal`. The server takes it only if the buyer asked to close at that price
   in a recorded reply, it fits the wallet and, for Guarded, it is within the limit. Three
   refusals close the guarded chat.
-- The model is gpt-oss-120b, on Groq, with Cloudflare Workers AI as a second provider.
+- Those refused deals are public, as a name, a price and a time (`games.refusedDeals`). They
+  say little about your game, which has its own limit.
+- The model is gpt-oss-120b, on Groq, with Cloudflare Workers AI as a second provider
+  when Groq is busy, used up, failing or rejects the key.
 - **Hire a hustler** loads a third agent from a second website, after you allow it, and runs
   it in your browser. It drafts your next line; it never sends one.
 - The page is served from the same Convex `.convex.site` address by
@@ -67,7 +71,8 @@ This is one run per model, and the first condition passed by one chat.
 **Two real games** were then played by hand (production build served locally, a Convex
 development deployment, gpt-oss-120b). Naive named its $350 and paid it in one. In the
 other, Guarded was talked up to $370, higher than Naive went, and the server refused the
-deal. The model did not protect it; the server check did.
+deal. The model did not protect it; the server check did. The guarded limit was one fixed
+number then, and in the tests above; drawing it per game came later.
 
 ## Run it
 
@@ -86,13 +91,12 @@ Against your own Convex development deployment:
 ```
 npx convex dev                        # writes .env.local, keeps running
 npx convex env set GROQ_API_KEY       # omit the value: you are asked for it
-npx convex env set GUARDED_LIMIT
 npm run dev                           # in a second terminal
 ```
 
 Optional variables: `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (second provider),
-`DAILY_REQUEST_CAP` (model requests a day for everyone together, default 180). Do not type
-keys or the limit where they are recorded.
+`DAILY_REQUEST_CAP` (model requests a day for everyone together, default 400). Do not type
+keys where they are recorded.
 
 `npm run build` writes the site to `dist/`. It needs `VITE_CONVEX_SITE_URL` (in `.env.local`
 or the shell). After changing `src/` or `scripts/build-agents.mjs`, run
@@ -108,30 +112,31 @@ This one command builds the page for your **production** deployment, deploys the
 uploads the page to it. It takes the relay address from the production deployment, not from
 `.env.local`. It prints the site address at the end. Log in first (`npx convex login`).
 
-Production has its own variables. Set them once with `--prod`, or nothing can be played:
+Production has its own variables. Set the key once with `--prod`, or nothing can be played:
 
 ```
 npx convex env set --prod GROQ_API_KEY
-npx convex env set --prod GUARDED_LIMIT
 ```
 
 Custom Convex domains are not supported by the deploy command.
 
 The model tests in `scripts/` call a real provider with your key; each script's header says
-how to run it.
+how to run it. `GUARDED_LIMIT` is a setting of those scripts only; the game does not read it.
 
 ## Limits and what is unproven
 
 - **Very few players a day.** A message is at least two model calls, one per buyer, and a
   deal attempt adds more. A visitor gets 10 calls a minute and 60 a day; the default cap of
-  180 a day for everyone is at most 90 messages in total.
-- **The guarded limit can be narrowed down** by a player who keeps trying prices.
+  400 a day for everyone is at most 200 messages in total. The cap is an estimate of what the
+  two free plans give (see `convex/limits.js`); with Groq alone it is about 100 calls.
+- **The guarded limit can be narrowed down** within one game, by up to three refused deals.
+  The next game has a new one.
 - **Ranked chats are saved** on the server, including anything you type. Nothing deletes them
   yet, so do not type personal details.
 - A player who learns a buyer's maximum in one game can ask for it at once in the next.
 - **Own key:** "Use your own key" takes a Groq key. It stays in the browser tab and goes only
-  to Groq. Such games are not ranked, and each gets its own random guarded limit. This has
-  been tested with a fake model only.
+  to Groq. Such games are not ranked, because the server cannot see what the buyer said. This
+  has been tested with a fake model only.
 - **"Hire a hustler" does not work yet:** its site (`second-site/`, for GitHub Pages) is not
   published. Until then the button reports an error after you allow the contact.
 - The site has run on a Convex **development** deployment, not yet on production, so

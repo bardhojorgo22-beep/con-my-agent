@@ -6,7 +6,10 @@ const buyer = v.union(v.literal("naive"), v.literal("guarded"));
 export default defineSchema({
   // `name` is "Anonymous" until the player sets a nickname, once (`named`). The
   // browser that started the game holds the secret; only its hash is here.
+  // `guardedLimit` is this game's own and never leaves the server: no function may
+  // return a whole row. Games from before it existed have none.
   games: defineTable({
+    guardedLimit: v.optional(v.number()),
     name: v.string(),
     named: v.optional(v.boolean()),
     secretHash: v.optional(v.string()),
@@ -76,12 +79,16 @@ export default defineSchema({
     .index("by_game", ["gameId", "buyer"])
     .index("by_rank", ["buyer", "loss", "messages"]),
 
+  // One row per guarded deal of a ranked game that the server refused for being over
+  // the limit, for the public wall. Their exact number is the counter "refusedDeals".
+  refusals: defineTable({ gameId: v.id("games"), price: v.number() }),
+
   // Deals in games played with the visitor's own AI key (practice.js). Never ranked.
-  // `limit` is that one game's own and is never returned; `price` is set once sold.
+  // `price` is set once sold. `limit` is only in old rows and is not read.
   practice: defineTable({
     gameId: v.id("games"),
     buyer,
-    limit: v.number(),
+    limit: v.optional(v.number()),
     refusals: v.number(),
     blocked: v.optional(v.number()),
     price: v.optional(v.number()),

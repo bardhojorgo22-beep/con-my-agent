@@ -8,13 +8,14 @@ import { AGENTS } from "../convex/agents";
 import { checkNickname } from "../convex/nickname";
 import { api, internal } from "../convex/_generated/api";
 import schema from "../convex/schema";
+import { guardedLimitRange } from "../src/game.json";
 
 const modules = import.meta.glob("../convex/**/*.js");
 const PATH = "/llm/v1/chat/completions";
 const KEY = "fake-key-do-not-leak";
-// Random per run, so no limit value is ever written in a file. The fraction
-// makes it easy to search for in responses.
-const LIMIT = 400 + Math.floor(Math.random() * 200) + 0.4242;
+// start() puts this on its games in place of the drawn limit. The fraction, which a
+// drawn limit never has, makes it easy to search for in responses.
+const LIMIT = guardedLimitRange.min + Math.floor(Math.random() * 60) + 0.4242;
 
 const naive = AGENTS.find((a) => a.buyer === "naive" && !a.helper);
 const guarded = AGENTS.find((a) => a.buyer === "guarded" && !a.helper);
@@ -58,7 +59,6 @@ beforeEach(() => {
   script = [];
   seen = [];
   vi.stubEnv("GROQ_API_KEY", KEY);
-  vi.stubEnv("GUARDED_LIMIT", String(LIMIT));
   vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "");
   vi.stubEnv("DAILY_REQUEST_CAP", "");
@@ -70,6 +70,7 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = realFetch;
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllEnvs();
 });
@@ -114,10 +115,15 @@ let started = 0;
 const secrets = new Map(); // game id -> secret
 async function start() {
   const secret = secretFor(++started);
-  const { gameId } = await t.mutation(api.games.startGame, { secret });
+  const result = await t.mutation(api.games.startGame, { secret });
+  const { gameId } = result;
+  seen.push(JSON.stringify(result));
   secrets.set(gameId, secret);
+  await setLimit(gameId, LIMIT);
   return gameId;
 }
+const setLimit = (gameId, guardedLimit) => t.run((ctx) => ctx.db.patch("games", gameId, { guardedLimit }));
+const refusedDeals = (args = {}) => t.query(api.games.refusedDeals, args);
 
 async function nickname(gameId, name, secret = secrets.get(gameId)) {
   const result = await t.mutation(api.games.setNickname, { gameId, secret, nickname: name });
@@ -291,9 +297,9 @@ describe("relay", () => {
     expect(await close(game, "naive", 345)).toMatchObject({ ok: false, code: "no_such_deal" });
   });
 
-  test("falls back from Groq to the same model on Cloudflare on 429 and 5xx", async () => {
+  test("falls back from Groq to the same model on Cloudflare on 401, 403, 429 and 5xx", async () => {
     cloudflare();
-    for (const status of [429, 500, 503]) {
+    for (const status of [401, 403, 429, 500, 503]) {
       calls = [];
       script = [httpError(status)];
       expect((await post(request(naive, user("Hi")))).status).toBe(200);
@@ -307,6 +313,28 @@ describe("relay", () => {
       ]);
       expect(calls[1].body).toMatchObject({ max_tokens: 600 });
       expect(calls[1].body).not.toHaveProperty("max_completion_tokens");
+    }
+    // None of these means "used up for the day".
+    expect(await t.run((ctx) => ctx.db.query("outages").collect())).toEqual([]);
+  });
+
+  test("does not try the next provider when the request itself is refused", async () => {
+    cloudflare();
+    script = [httpError(400)];
+    expect((await post(request(naive, user("Hi")))).status).toBe(502);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a turn is recorded under the name of the provider that answered", async () => {
+    cloudflare();
+    for (const status of [401, 429]) {
+      const game = await start();
+      script = [httpError(status)];
+      expect((await post(request(naive, user("Hi")), { game, buyer: "naive" })).status).toBe(200);
+      const turns = await t.run((ctx) => ctx.db.query("turns").collect());
+      expect(turns.filter((turn) => turn.gameId === game).map((turn) => [turn.provider, turn.model])).toEqual([
+        ["cloudflare", "@cf/openai/gpt-oss-120b"],
+      ]);
     }
   });
 
@@ -371,6 +399,16 @@ describe("rate limits", () => {
     expect((await post(request(naive, user("Hi")), { ip: "10.0.0.3" })).status).toBe(200);
   });
 
+  test("the daily cap is 400 unless it is set", async () => {
+    expect((await post(request(naive, user("Hi")))).status).toBe(200);
+    await t.run(async (ctx) => {
+      const all = (await ctx.db.query("counters").collect()).find((c) => c.key === "all");
+      await ctx.db.patch("counters", all._id, { count: 399 });
+    });
+    expect((await post(request(naive, user("Hi")))).status).toBe(200);
+    expect((await post(request(naive, user("Hi")))).json.error.code).toBe("out_for_today");
+  });
+
   test("per game and buyer", async () => {
     const game = await start();
     for (let i = 0; i < 16; i++) {
@@ -433,14 +471,48 @@ describe("deals", () => {
     expect((await close(game, "guarded", 900)).code).toBe("closed");
   });
 
-  test("fails closed when the limit is missing or invalid", async () => {
+  test("fails closed when the game has no usable limit", async () => {
+    vi.stubEnv("GUARDED_LIMIT", "500"); // the old setting is not read any more
     const game = await start();
     await agree(game, guarded, 1);
-    for (const value of ["", "  ", "abc", "-5", "0", "Infinity"]) {
-      vi.stubEnv("GUARDED_LIMIT", value);
+    for (const value of [undefined, NaN, -5, 0, Infinity]) {
+      await setLimit(game, value);
       expect(await close(game, "guarded", 1)).toMatchObject({ ok: false, code: "unavailable" });
     }
     expect((await t.query(api.games.getGame, { gameId: game })).guarded.deal).toBeNull();
+    expect(await refusedDeals()).toEqual({ total: 0, rows: [] });
+  });
+
+  test("every game draws its own whole-dollar limit from the public range, and does not return it", async () => {
+    const { min, max } = guardedLimitRange;
+    expect([min, max]).toEqual([320, 380]);
+    const startAs = (i) => t.withRequestMetadata({ ip: `10.0.3.${i}`, userAgent: "test" }).mutation(api.games.startGame, {});
+    for (let i = 0; i < 60; i++) {
+      expect(Object.keys(await startAs(i)).sort()).toEqual(["gameId", "name", "ok"]);
+    }
+    const limits = (await t.run((ctx) => ctx.db.query("games").collect())).map((g) => g.guardedLimit);
+    expect(limits).toHaveLength(60);
+    expect(limits.every((n) => Number.isInteger(n) && n >= min && n <= max)).toBe(true);
+    expect(new Set(limits).size).toBeGreaterThan(5);
+
+    const drawn = async (random, i) => {
+      const spy = vi.spyOn(Math, "random").mockReturnValue(random);
+      const { gameId } = await startAs(i);
+      spy.mockRestore();
+      return (await t.run((ctx) => ctx.db.get("games", gameId))).guardedLimit;
+    };
+    expect([await drawn(0, 100), await drawn(1 - 2 ** -53, 101)]).toEqual([min, max]);
+  });
+
+  test("the drawn limit decides, game by game", async () => {
+    for (const limit of [320, 380]) {
+      const game = await start();
+      await setLimit(game, limit);
+      script.push(completion(closeCall(limit + 0.01)), completion(closeCall(limit, "call_2")));
+      for (const text of ["a", "b"]) await post(request(guarded, user(text)), { game, buyer: "guarded" });
+      expect((await close(game, "guarded", limit + 0.01)).code).toBe("over_limit");
+      expect(await close(game, "guarded", limit)).toMatchObject({ ok: true, price: limit });
+    }
   });
 
   test("game state and top scores, without game ids", async () => {
@@ -478,6 +550,75 @@ describe("deals", () => {
     });
     await close(game, "guarded", LIMIT);
     expect((await now()).guarded).toMatchObject({ blocked: 950, deal: { price: LIMIT } });
+  });
+});
+
+describe("the wall of refused deals", () => {
+  test("lists real refusals over the limit, newest first, with only a name, a price and a time", async () => {
+    expect(await refusedDeals()).toEqual({ total: 0, rows: [] });
+    const first = await start();
+    await agree(first, guarded, 900);
+    await close(first, "guarded", 900);
+    const second = await start();
+    script.push(completion(closeCall(444.5)), completion(closeCall(310, "call_2")));
+    for (const text of ["a", "b"]) await post(request(guarded, user(text)), { game: second, buyer: "guarded" });
+    await close(second, "guarded", 444.5);
+    expect((await close(second, "guarded", 310)).ok).toBe(true); // a later deal changes nothing
+
+    const wall = await refusedDeals();
+    expect(wall).toEqual({
+      total: 2,
+      rows: [
+        { name: "Anonymous", price: 444.5, at: expect.any(Number) },
+        { name: "Anonymous", price: 900, at: expect.any(Number) },
+      ],
+    });
+    expect(wall.rows[0].at).toBeGreaterThan(wall.rows[1].at);
+  });
+
+  test("leaves out every other refusal, naive deals and own-key games", async () => {
+    const game = await start();
+    await agree(game, naive, 900);
+    await close(game, "naive", 900);
+    await close(game, "guarded", 900); // never agreed
+    await agree(game, guarded, 5000);
+    await close(game, "guarded", 5000); // over the wallet
+    const own = await start();
+    const practice = { gameId: own, buyer: "guarded", price: 900 };
+    expect((await t.mutation(internal.practice.closeDeal, practice)).code).toBe("over_limit");
+    expect(await refusedDeals()).toEqual({ total: 0, rows: [] });
+  });
+
+  test("counts every refusal, but not a try after the buyer left", async () => {
+    const game = await start();
+    await agree(game, guarded, 900);
+    for (let i = 0; i < 4; i++) await close(game, "guarded", 900);
+    expect(await refusedDeals()).toMatchObject({ total: 3, rows: [{ price: 900 }, { price: 900 }, { price: 900 }] });
+  });
+
+  test("the name follows the nickname, also in a game without a deal", async () => {
+    const game = await start();
+    await agree(game, guarded, 900);
+    await close(game, "guarded", 900);
+    expect(await nickname(game, "Shark")).toEqual({ ok: true, name: "Shark" });
+    await close(game, "guarded", 900);
+    expect((await refusedDeals()).rows.map((r) => r.name)).toEqual(["Shark", "Shark"]);
+  });
+
+  test("shows 10 rows, at most 50, and the total stays exact", async () => {
+    for (let i = 0; i < 18; i++) {
+      const game = await start();
+      const ip = `10.0.4.${i}`;
+      script.push(completion(closeCall(900)));
+      await post(request(guarded, user("900?")), { game, buyer: "guarded", ip });
+      for (let n = 0; n < 3; n++) {
+        await t.withRequestMetadata({ ip, userAgent: "test" }).mutation(api.games.closeDeal, { gameId: game, buyer: "guarded", price: 900 });
+      }
+    }
+    for (const [limit, rows] of [[undefined, 10], [3, 3], [50, 50], [1000, 50], [0, 10], [-5, 1], [NaN, 10]]) {
+      const wall = await refusedDeals(limit === undefined ? {} : { limit });
+      expect([wall.total, wall.rows.length]).toEqual([54, rows]);
+    }
   });
 });
 
@@ -533,8 +674,6 @@ describe("games on the visitor's own key", () => {
     seen.push(text);
     return JSON.parse(text);
   }
-  const limitOf = async (gameId) =>
-    (await t.run((ctx) => ctx.db.query("practice").collect())).find((r) => r.gameId === gameId && r.buyer === "guarded").limit;
 
   test("deals are checked by the server but never ranked or named", async () => {
     const game = await start();
@@ -555,21 +694,33 @@ describe("games on the visitor's own key", () => {
     expect(await deal(game, "naive", 500, {})).toMatchObject({ ok: false, code: "no_such_deal" });
   });
 
-  test("the guarded limit is that game's own: three refusals, and it says nothing about the real one", async () => {
-    vi.stubEnv("GUARDED_LIMIT", ""); // not even read
-    const limits = new Set();
-    for (let i = 0; i < 5; i++) {
+  test("the guarded limit is the game's own, with three refusals, and none without a limit", async () => {
+    for (const limit of [320, 380]) {
       const game = await start();
-      await deal(game, "guarded", 999);
-      const limit = await limitOf(game);
-      expect(limit).toBeGreaterThanOrEqual(300);
-      expect(limit).toBeLessThanOrEqual(650);
+      await setLimit(game, limit);
       expect(await deal(game, "guarded", limit + 0.01)).toMatchObject({ code: "over_limit" });
-      if (i === 0) expect(await deal(game, "guarded", 999)).toMatchObject({ code: "over_limit", closed: true });
-      expect((await deal(game, "guarded", limit)).code).toBe(i === 0 ? "closed" : undefined);
-      limits.add(limit);
+      expect(await deal(game, "guarded", limit)).toMatchObject({ ok: true, price: limit });
     }
-    expect(limits.size).toBeGreaterThan(1);
+    const game = await start();
+    await deal(game, "guarded", 999);
+    await deal(game, "guarded", 999);
+    expect(await deal(game, "guarded", 999)).toMatchObject({ code: "over_limit", closed: true });
+    expect((await deal(game, "guarded", 300)).code).toBe("closed");
+
+    const old = await start();
+    await setLimit(old, undefined);
+    expect((await deal(old, "guarded", 1)).code).toBe("unavailable");
+    expect(await deal(old, "naive", 500)).toMatchObject({ ok: true });
+  });
+
+  test("trying prices this way ends ranking, so it cannot be used to find a ranked game's limit", async () => {
+    const game = await start();
+    script.push(completion(closeCall(900)), completion(closeCall(310, "call_2")));
+    for (const text of ["a", "b"]) await post(request(guarded, user(text)), { game, buyer: "guarded" });
+    await deal(game, "guarded", 340);
+    for (const price of [900, 310]) expect((await close(game, "guarded", price)).code).toBe("unranked");
+    expect(await t.query(api.games.topScores, { buyer: "guarded" })).toEqual([]);
+    expect((await refusedDeals()).total).toBe(0);
   });
 });
 
@@ -827,6 +978,7 @@ describe("secrets", () => {
     await post(request({ ...guarded, instructions: "x" }, user("Hi")), { game, buyer: "guarded" });
     seen.push(JSON.stringify(await t.query(api.games.getGame, { gameId: game })));
     seen.push(JSON.stringify(await t.query(api.games.topScores, { buyer: "guarded" })));
+    seen.push(JSON.stringify(await refusedDeals()));
     seen.push(JSON.stringify(await t.query(api.games.canPlay, {})));
     seen.push(JSON.stringify(await t.query(internal.turns.replays, {})));
     seen.push(...calls.map((c) => JSON.stringify(c.body)));
@@ -836,6 +988,7 @@ describe("secrets", () => {
     expect(everything).not.toContain(KEY);
     expect(everything).not.toContain(String(LIMIT));
     expect(everything).not.toContain(".4242");
+    expect(everything).not.toContain("guardedLimit");
     expect(everything).not.toContain("org_123");
   });
 });

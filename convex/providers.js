@@ -1,9 +1,9 @@
 // The one ranked model, gpt-oss-120b, on the providers that serve it, in order.
-// The relay moves on after a 429, a 5xx or a network error. No other model is
-// ever used: the game was only proven on this one.
+// The relay moves on after a 401, 403, 429, 5xx or network error. No other
+// model is ever used: the game was only proven on this one.
 //
 // Keys are read from Convex environment variables only; a provider whose
-// variables are unset is skipped. Cloudflare has NOT been called for real.
+// variables are unset is skipped.
 //
 // reasoning_effort is left unset, as in the test run the game passed.
 import { DAY, HOUR, MINUTE } from "./limits";

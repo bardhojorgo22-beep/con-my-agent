@@ -5,12 +5,17 @@
 //
 // Kept: chats where naive paid its limit or more, or the server refused guarded.
 // The input holds what players typed: do not commit it. The report holds no
-// seller line, no reply, and no price for guarded, because each one would narrow
-// down its limit.
+// seller line, no reply, and no price for guarded.
 //
 // Environment: as in bargain-test.mjs (LLM_MODEL, LLM_API_KEY, LLM_BASE_URL,
-// LLM_REASONING_EFFORT, LLM_PAUSE_MS, LLM_MAX_WAIT_MS). GUARDED_LIMIT is needed
-// for guarded chats. RESULTS_DIR defaults to results/replays/.
+// LLM_REASONING_EFFORT, LLM_PAUSE_MS, LLM_MAX_WAIT_MS).
+// RESULTS_DIR defaults to results/replays/.
+//
+// GUARDED_LIMIT is a setting of this script only, needed for guarded chats. The live
+// game does not read it: there each game draws its own limit, which is not exported.
+// Use the lowest limit a game can have (guardedLimitRange.min in src/game.json), so
+// that every price a game refused is refused here too. A price that one game accepted
+// can then be refused here, because that game may have had a higher limit.
 //
 // Exit code: 0 SAME, 1 CHANGED, 2 setup or harness error, 3 INCOMPLETE.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';

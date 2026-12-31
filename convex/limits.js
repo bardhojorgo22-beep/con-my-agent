@@ -6,9 +6,16 @@ export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 export const FOREVER = Number.MAX_SAFE_INTEGER;
 
-// Model requests a day, for everyone together.
+// Model requests a day, for everyone together. The default follows from the free plans:
+// - Groq gives gpt-oss-120b 100 requests and 200K tokens a day.
+// - Cloudflare gives 10,000 neurons a day, at 31,818 per million input tokens and
+//   68,182 per million output tokens. Four real short calls took 16.7 to 18.4 neurons
+//   each, so about 540 to 600 short calls a day. Longer chats cost more.
+// 400 is Groq's 100 plus 300 on Cloudflare, which leaves 33 neurons for each of those,
+// almost twice a short call. It is an estimate: if every plan runs out first, the relay
+// says so (out_for_today).
 export function dailyCap() {
-  const cap = Number(process.env.DAILY_REQUEST_CAP || 180);
+  const cap = Number(process.env.DAILY_REQUEST_CAP || 400);
   return Number.isFinite(cap) && cap >= 0 ? cap : 0;
 }
 
