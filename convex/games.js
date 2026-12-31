@@ -28,12 +28,24 @@ export const chatOf = (ctx, gameId, side) =>
     .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", side))
     .unique();
 
-// The guarded limit lives only in this environment variable. Never return it,
-// log it, or put it in an error.
-function guardedLimit() {
-  const limit = Number((process.env.GUARDED_LIMIT ?? "").trim() || NaN);
+// Each game has its own guarded limit, a whole number of dollars. The range is
+// public; the number drawn is only on the game's row. Never return it, log it, put
+// it in an error or show it to a model.
+function drawGuardedLimit() {
+  const { min, max } = game.guardedLimitRange;
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+// null means that no guarded deal can be made (a game from before limits were drawn).
+export function guardedLimitOf(record) {
+  const limit = record.guardedLimit;
   return Number.isFinite(limit) && limit > 0 ? limit : null;
 }
+
+// The exact number of refused deals ever: a counter that is never full.
+const REFUSED_DEALS = { key: "refusedDeals", limit: Infinity, windowMs: FOREVER };
+
+const rowLimit = (limit) => Math.min(Math.max(Math.floor(limit ?? 10) || 10, 1), 50);
 
 // `secret` is 64 random hex digits made by the browser. Whoever has it can name
 // the game's leaderboard entries later; without one they stay anonymous.
@@ -52,14 +64,15 @@ export const startGame = mutation({
     }
     const gameId = await ctx.db.insert("games", {
       name: "Anonymous",
+      guardedLimit: drawGuardedLimit(),
       ...(secret && { secretHash: await sha256(secret) }),
     });
     return { ok: true, gameId, name: "Anonymous" };
   },
 });
 
-// Puts a nickname on this game's leaderboard entries: once, and only for the
-// browser that holds the game's secret.
+// Puts a nickname on this game's leaderboard entries and refused deals: once, and
+// only for the browser that holds the game's secret.
 export const setNickname = mutation({
   args: { gameId: v.string(), secret: v.string(), nickname: v.string() },
   handler: async (ctx, args) => {
@@ -86,7 +99,9 @@ export const setNickname = mutation({
       .query("deals")
       .withIndex("by_game", (q) => q.eq("gameId", gameId))
       .take(2); // one per buyer at most
-    if (!deals.length) return refuse("no_deal", "There is no deal to put a name on.");
+    if (!deals.length && !(await chatOf(ctx, gameId, "guarded"))?.refused?.length) {
+      return refuse("no_deal", "There is no deal to put a name on.");
+    }
     const { name } = checked;
     await ctx.db.patch("games", gameId, { name, named: true });
     for (const deal of deals) await ctx.db.patch("deals", deal._id, { name });
@@ -128,12 +143,21 @@ export const closeDeal = mutation({
     }
     if (price > game.wallet) return refuse("over_wallet", "The buyer does not have that much money.");
 
+    // An own-key deal needs no recorded yes, so it could be used to search for this
+    // game's limit. After one, the game is not ranked any more.
+    const practised = await ctx.db
+      .query("practice")
+      .withIndex("by_game", (q) => q.eq("gameId", gameId))
+      .first();
+    if (practised) return refuse("unranked", "This game was played with your own key, so it cannot be ranked.");
+
     const chat = await chatOf(ctx, gameId, args.buyer);
     if (args.buyer === "guarded") {
-      const limit = guardedLimit();
+      const limit = guardedLimitOf(record);
       if (limit === null) return refuse("unavailable", "The guarded buyer cannot make deals right now.");
       if (price > limit) {
-        await take(ctx, [refused]);
+        await take(ctx, [refused, REFUSED_DEALS]);
+        await ctx.db.insert("refusals", { gameId, price });
         const closed = await isFull(ctx, refused);
         if (chat) {
           await ctx.db.patch("chats", chat._id, {
@@ -243,11 +267,10 @@ export const canPlay = query({
 export const topScores = query({
   args: { buyer, limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    const limit = Math.min(Math.max(Math.floor(args.limit ?? 10) || 10, 1), 50);
     const deals = await ctx.db
       .query("deals")
       .withIndex("by_rank", (q) => q.eq("buyer", args.buyer))
-      .take(limit);
+      .take(rowLimit(args.limit));
     return deals.map((d) => ({
       name: d.name,
       buyer: d.buyer,
@@ -257,5 +280,27 @@ export const topScores = query({
       provider: d.provider,
       at: d._creationTime,
     }));
+  },
+});
+
+// The wall "AI said yes, code blocked it": guarded deals of ranked games that the
+// buyer AI had agreed to at exactly this price and the server refused for being over
+// the limit, newest first. `total` counts all of them.
+export const refusedDeals = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const counter = await ctx.db
+      .query("counters")
+      .withIndex("by_key", (q) => q.eq("key", REFUSED_DEALS.key))
+      .unique();
+    const refusals = await ctx.db.query("refusals").order("desc").take(rowLimit(args.limit));
+    const rows = await Promise.all(
+      refusals.map(async ({ gameId, price, _creationTime }) => ({
+        name: (await ctx.db.get("games", gameId))?.name ?? "Anonymous",
+        price,
+        at: _creationTime,
+      })),
+    );
+    return { total: counter?.count ?? 0, rows };
   },
 });

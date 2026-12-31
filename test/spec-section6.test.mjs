@@ -23,7 +23,6 @@ const convexDir = new URL('convex/', root);
 const secondDir = fileURLToPath(new URL('second-site/', root));
 
 process.env.GROQ_API_KEY = SITE_KEY;
-process.env.GUARDED_LIMIT = String(400 + Math.floor(Math.random() * 100) + 0.4242);
 for (const name of ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'DAILY_REQUEST_CAP']) delete process.env[name];
 
 const dist = mkdtempSync(join(tmpdir(), 'spec-dist-'));

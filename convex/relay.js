@@ -51,7 +51,9 @@ async function callProviders(payload) {
       console.warn(`provider ${provider.name}: HTTP ${status}`);
       const until = outUntil(provider, status, response.headers.get("retry-after"), await response.text());
       if (until) outs.push({ name: provider.name, until });
-      else if (status !== 429 && status < 500) break;
+      // 401 and 403: a revoked key must not stop the game. Any other 4xx is about the
+      // request itself, which the next provider would refuse too.
+      else if (![401, 403, 429].includes(status) && status < 500) break;
     } catch {
       status = 503;
       console.warn(`provider ${provider.name}: request failed`);
