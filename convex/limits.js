@@ -19,6 +19,13 @@ export function dailyCap() {
   return Number.isFinite(cap) && cap >= 0 ? cap : 0;
 }
 
+// The part of the daily cap that all bots together may use (bots.js). Never more than
+// half of it, so that a wrong setting cannot take the game away from people.
+export function botDailyCap() {
+  const cap = Number(process.env.BOT_DAILY_REQUEST_CAP || 100);
+  return Number.isFinite(cap) && cap >= 0 ? Math.min(cap, Math.floor(dailyCap() / 2)) : 0;
+}
+
 export async function sha256(text) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -48,9 +55,13 @@ async function read(ctx, { key, windowMs }) {
   return { row, window, count: row && row.window === window ? row.count : 0 };
 }
 
-export async function isFull(ctx, rule) {
-  return (await read(ctx, rule)).count >= rule.limit;
+// Whether `uses` more would not fit.
+export async function isFull(ctx, rule, uses = 1) {
+  return (await read(ctx, rule)).count + uses - 1 >= rule.limit;
 }
+
+// When a rule's window ends, in milliseconds.
+export const resetOf = ({ windowMs }) => (Math.floor(Date.now() / windowMs) + 1) * windowMs;
 
 // Counts one use against every rule, or against none. Returns the first rule
 // that is already full, else null.

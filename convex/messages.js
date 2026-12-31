@@ -4,7 +4,7 @@ import { AGENTS, isHustler } from "./agents";
 
 export const MAX_BODY_BYTES = 32_000;
 const MAX_MESSAGES = 40;
-const MAX_USER_CHARS = 1_000;
+export const MAX_USER_CHARS = 1_000;
 // The hustler reads the whole chat so far as one message (public/hustler.js).
 const MAX_TRANSCRIPT_CHARS = 4_000;
 const MAX_REPLY_CHARS = 4_000;
@@ -24,7 +24,7 @@ export function stable(value) {
   return JSON.stringify(value) ?? "null";
 }
 
-const normalize = (text) => text.replace(/\r\n/g, "\n").trim();
+export const normalize = (text) => text.replace(/\r\n/g, "\n").trim();
 
 function textOf(content) {
   if (content === null || content === undefined) return "";

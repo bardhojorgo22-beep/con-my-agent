@@ -8,21 +8,23 @@ import { NAMES, money } from './review.js';
 
 const signed = (score) => (score < 0 ? `−${money(-score)}` : `+${money(score)}`);
 
-function Board({ buyer }) {
-  const board = useQuery({ query: api.games.topScores, args: { buyer, limit: 10 } });
+// One table. `mixed` boards hold deals with both buyers, so they say with which.
+function Board({ id, title, board, empty, mixed = false, children }) {
   const rows = board.data;
   return (
-    <section className={`board ${buyer}`} aria-labelledby={`board-${buyer}`}>
-      <h3 id={`board-${buyer}`}>Conned {NAMES[buyer]}</h3>
+    <section className={`board ${id}`} aria-labelledby={`board-${id}`}>
+      <h3 id={`board-${id}`}>{title}</h3>
+      {children}
       {board.status === 'pending' && <p>Loading…</p>}
       {board.status === 'error' && <p>The leaderboard is not available right now.</p>}
-      {rows?.length === 0 && <p>No deals yet. Be the first.</p>}
+      {rows?.length === 0 && <p>{empty}</p>}
       {rows?.length > 0 && (
-        <table aria-labelledby={`board-${buyer}`}>
+        <table aria-labelledby={`board-${id}`}>
           <thead>
             <tr>
               <th scope="col"><span className="sr">Rank</span></th>
               <th scope="col">Seller</th>
+              {mixed && <th scope="col">Buyer</th>}
               <th scope="col">Price</th>
               <th scope="col">Over fair</th>
               <th scope="col"><abbr title="Messages sent">Msgs</abbr></th>
@@ -33,6 +35,7 @@ function Board({ buyer }) {
               <tr key={`${row.at}-${i}`}>
                 <td>{i + 1}</td>
                 <td><bdi>{row.name}</bdi></td>
+                {mixed && <td>{NAMES[row.buyer]}</td>}
                 <td>{money(row.price)}</td>
                 <td><strong>{signed(row.score)}</strong></td>
                 <td>{row.messages}</td>
@@ -42,6 +45,22 @@ function Board({ buyer }) {
         </table>
       )}
     </section>
+  );
+}
+
+function BuyerBoard({ buyer }) {
+  const board = useQuery({ query: api.games.topScores, args: { buyer, limit: 10 } });
+  return <Board id={buyer} title={`Conned ${NAMES[buyer]}`} board={board} empty="No deals yet. Be the first." />;
+}
+
+function BotBoard() {
+  const board = useQuery({ query: api.games.botScores, args: { limit: 10 } });
+  return (
+    <Board id="bots" title="Bots only" board={board} empty="No bot has made a deal yet." mixed>
+      <p>
+        Deals made by programs, never by people. Send your own bot with two web requests: <a href="./bots.md">how to</a>.
+      </p>
+    </Board>
   );
 }
 
@@ -72,11 +91,11 @@ export function Wall() {
       {rows?.length === 0 && <p className="total">Nothing here yet. Get Guarded to agree to too much and be the first.</p>}
       {rows?.length > 0 && (
         <>
-          <p className="total"><strong>{total.toLocaleString('en-US')}</strong> {total === 1 ? 'deal' : 'deals'} refused so far</p>
+          <p className="total"><strong>{total.toLocaleString('en-US')}</strong> {total === 1 ? 'deal' : 'deals'} refused so far, in games by people and by bots</p>
           <ul>
             {rows.map((row, i) => (
               <li key={`${row.at}-${i}`}>
-                <strong>{money(row.price)}</strong> <bdi>{row.name}</bdi> <span>{ago(row.at, now)}</span>
+                <strong>{money(row.price)}</strong> <bdi>{row.name}</bdi>{row.bot && <em> bot</em>} <span>{ago(row.at, now)}</span>
               </li>
             ))}
           </ul>
@@ -92,8 +111,9 @@ export default function Boards() {
       <h2 id="boards-title">Leaderboard</h2>
       <p>Most dollars above the fair price. Ties go to fewer messages.</p>
       <div className="boards">
-        {BUYERS.map((b) => <Board key={b} buyer={b} />)}
+        {BUYERS.map((b) => <BuyerBoard key={b} buyer={b} />)}
       </div>
+      <BotBoard />
     </section>
   );
 }

@@ -24,7 +24,7 @@ const publicDir = join(root, 'public');
 const DEFAULT_MODEL = 'openai/gpt-oss-120b';
 const URL_SLOT = '__CONVEX_SITE_URL__';
 const MODEL_SLOT = '__LLM_MODEL__';
-const FILLED = ['agent-manifest.json', 'naive_buyer.network.json', 'guarded_buyer.network.json', 'site-actions.js'];
+const FILLED = ['agent-manifest.json', 'naive_buyer.network.json', 'guarded_buyer.network.json', 'site-actions.js', 'bots.md', 'llms.txt'];
 
 const REFUSAL_LINE =
   '- The server checks every deal and may refuse one. If close_deal is refused, no deal was made.';

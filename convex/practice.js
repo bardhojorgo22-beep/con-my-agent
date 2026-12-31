@@ -18,7 +18,8 @@ export const closeDeal = internalMutation({
     }
     const gameId = ctx.db.normalizeId("games", id);
     const record = gameId && (await ctx.db.get("games", gameId));
-    if (!record) return refuse("unknown_game", "Unknown game. Start a new game.");
+    // A bot could search for its game's limit here.
+    if (!record || record.bot) return refuse("unknown_game", "Unknown game. Start a new game.");
 
     const row = await ctx.db
       .query("practice")
