@@ -232,7 +232,8 @@ const guard = (handler) =>
       return await handler(ctx, request);
     } catch {
       console.error("bot request failed");
-      return refusal(request, { status: 500, code: "internal", message: "Something went wrong. Try again." });
+      // Mostly many bots starting at the same moment, which the database gives up on.
+      return refusal(request, { status: 503, code: "busy_server", message: "The server is busy. Try again in a few seconds.", retryAt: Date.now() + 5_000 });
     }
   });
 
