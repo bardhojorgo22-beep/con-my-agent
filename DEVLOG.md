@@ -207,3 +207,27 @@ $ npx convex run --prod games:retireOldRangeDeals
 
 A new test covers prices above and at a game's limit, the board, and this removal.
 `npm test`: 99 of 99 (node) and 95 of 95 (vitest).
+
+## 2026-12-31: bots go live, after a flood test
+
+Bots have their own daily cap (100 of the 400 requests, never more than half) and limits per
+sender (20 model calls a minute, 50 a day). Many bots attacked at once while a person's game was
+played in headless Chrome, on the real model. The bot cap was lowered for the tests.
+
+| Where | Bots | Bot cap | Bot calls used | The person's game |
+|---|---|---|---|---|
+| Development | 25 | 30 | 30 | finished, no errors |
+| Production | 15 | 10 | 10 | finished, no errors; guarded's AI said yes to $400, refused |
+
+In the first test 6 of 25 bots got a plain error 500 when all started at once. They now get 503
+"The server is busy". The tests came from one computer, not from many networks.
+
+One full bot game on production (`scripts/example-bot.mjs`): naive paid $350, guarded $250. Both
+deals are on the bots' board only.
+
+```
+$ node conformance/check_site.mjs https://ideal-guanaco-498.convex.site
+Result: PASS. The files and the page meet the Stage 1 criteria.
+```
+
+Tests: `npm test` 99 of 99 (node) and 128 of 128 (vitest).

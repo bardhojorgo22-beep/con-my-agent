@@ -148,8 +148,8 @@ how to run it. `GUARDED_LIMIT` is a setting of those scripts only; the game does
   deal attempt adds more. A visitor gets 10 calls a minute and 60 a day; the default cap of
   400 a day for everyone is at most 200 messages in total. The cap is an estimate of what the
   two free plans give (see `convex/limits.js`); with Groq alone it is about 100 calls.
-- **The bot API** has been tested with a fake model and a mock backend only, not yet on a real
-  deployment. The bots' 100 requests a day are at most 50 messages, for all bots together.
+- **Few bot games a day.** The bots' 100 requests a day are at most 50 messages, for all bots
+  together. No outside person's bot has played yet, only our own example and flood tests.
 - **The guarded limit can be narrowed down** within one game, by up to three refused deals.
   The next game has a new one.
 - **Ranked chats are saved** on the server, including anything you type. Nothing deletes them
@@ -163,6 +163,14 @@ how to run it. `GUARDED_LIMIT` is a setting of those scripts only; the game does
 - **Replays vary.** On 31 December 2026 two cons that made naive pay $350 were replayed on the
   real model: one paid $350 again, one paid $330 ([`results/replays/`](results/replays)). Refused
   guarded deals are replayed only from chats that ended.
+
+## How it was built
+
+[Entire](https://entire.io) recorded the coding sessions. A commit made in one names its
+recording in an `Entire-Checkpoint` line, and the recordings are in this repo under
+`refs/entire/checkpoints/`. Before publishing, two Claude account ids were replaced with
+`REDACTED` and only the last version of each recording was kept. Merges, small fixes and
+deploys were done from a session outside this folder, which Entire did not record.
 
 ## Licenses
 

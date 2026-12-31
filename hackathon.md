@@ -63,8 +63,13 @@ and a test for each spec section 6 check. Fixed a caching bug that broke the pag
 returning visitors. Commit 2825d5c (`second-site/`, `public/hustler.js`, `scripts/build-agents.mjs`,
 `test/spec-section6.test.mjs`, `DEVLOG.md`).
 
-### 2026-12-31 - working tree
+### 2026-12-31 - 3e7dcfb
 Went live on production with the second site on GitHub Pages. Each game now draws its own
 guarded limit, refused deals have a public wall and a big stamp, one tap plays, and a recorded
 real game is shown when the free replies run out (`convex/games.js`, `web/Haggle.jsx`,
 `web/recording.json`, `scripts/record-game.mjs`, `DEVLOG.md`).
+
+### 2026-12-31 - ad52033
+Opened the game to bots: a public HTTP API with its own budget and board, live on production
+after a flood test. Published the Entire recordings of the coding sessions (`convex/bots.js`,
+`public/bots.md`, `scripts/example-bot.mjs`, `test/bots.test.jsx`, `DEVLOG.md`).
