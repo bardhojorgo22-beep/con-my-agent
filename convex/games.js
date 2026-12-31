@@ -5,8 +5,9 @@
 import { v } from "convex/values";
 import game from "../src/game.json";
 import { internalMutation, mutation, query } from "./_generated/server";
+import { NAME_CLAIMED, claimOf, isClaimed, ownerOf } from "./claims";
 import { DAY, FOREVER, HOUR, dailyCap, isFull, sha256, take, visitorId } from "./limits";
-import { checkNickname } from "./nickname";
+import { checkNickname, nameKey } from "./nickname";
 import { providers } from "./providers";
 
 const buyer = v.union(v.literal("naive"), v.literal("guarded"));
@@ -78,7 +79,8 @@ export const startGame = mutation({
 });
 
 // Puts a nickname on this game's leaderboard entries and refused deals: once, and
-// only for the browser that holds the game's secret.
+// only for the browser that holds the game's secret. A claimed name is for its owner only,
+// who can also turn the same name, already on the game, into a claimed one.
 export const setNickname = mutation({
   args: { gameId: v.string(), secret: v.string(), nickname: v.string() },
   handler: async (ctx, args) => {
@@ -93,13 +95,17 @@ export const setNickname = mutation({
       return refuse("not_yours", "Only the browser that played this game can name it.");
     }
     const checked = checkNickname(args.nickname);
+    const claim = checked.ok ? await claimOf(ctx, checked.name) : null;
+    const own = claim && claim.owner === (await ownerOf(ctx)) ? claim : null;
+    const upgrade = own && record.claim !== own._id && nameKey(record.name) === own.key;
     // Asking for the same name again is fine: the first answer may have been lost.
-    if (record.named) {
+    if (record.named && !upgrade) {
       return checked.name === record.name
-        ? { ok: true, name: record.name }
+        ? { ok: true, name: record.name, ...(own && { claimed: true }) }
         : refuse("already_named", "This game already has a nickname.");
     }
     if (!checked.ok) return checked;
+    if (claim && !own) return refuse("name_claimed", `${NAME_CLAIMED} If it is yours, sign in first.`);
 
     const deals = await ctx.db
       .query("deals")
@@ -108,10 +114,11 @@ export const setNickname = mutation({
     if (!deals.length && !(await chatOf(ctx, gameId, "guarded"))?.refused?.length) {
       return refuse("no_deal", "There is no deal to put a name on.");
     }
-    const { name } = checked;
-    await ctx.db.patch("games", gameId, { name, named: true });
-    for (const deal of deals) await ctx.db.patch("deals", deal._id, { name });
-    return { ok: true, name };
+    // The owner's own spelling, whatever was typed.
+    const label = own ? { name: own.name, claim: own._id } : { name: checked.name };
+    await ctx.db.patch("games", gameId, { ...label, named: true });
+    for (const deal of deals) await ctx.db.patch("deals", deal._id, label);
+    return { ok: true, name: label.name, ...(own && { claimed: true }) };
   },
 });
 
@@ -193,6 +200,7 @@ export async function settleDeal(ctx, record, args) {
     messages: chat?.messages ?? 0,
     provider: agreed.provider,
     ...(record.bot && { bot: true }),
+    ...(record.claim && { claim: record.claim }),
   });
   if (chat) await ctx.db.patch("chats", chat._id, { done: true, outcome: "deal", price });
   return { ok: true, price, score };
@@ -295,8 +303,9 @@ async function ranking(ctx, bot, side, limit) {
     .withIndex("by_rank", (q) => q.eq("bot", bot).eq("buyer", side))
     .filter((q) => q.neq(q.field("retired"), true))
     .take(limit);
-  return deals.map((d) => ({
+  const rows = deals.map(async (d) => ({
     name: d.name,
+    ...((await isClaimed(ctx, d)) && { claimed: true }),
     buyer: d.buyer,
     price: d.price,
     score: d.score,
@@ -304,6 +313,7 @@ async function ranking(ctx, bot, side, limit) {
     provider: d.provider,
     at: d._creationTime,
   }));
+  return Promise.all(rows);
 }
 
 // Takes guarded deals off the board when their game drew its limit from an older,
@@ -342,12 +352,16 @@ export const refusedDeals = query({
       .unique();
     const refusals = await ctx.db.query("refusals").order("desc").take(rowLimit(args.limit));
     const rows = await Promise.all(
-      refusals.map(async ({ gameId, price, bot, _creationTime }) => ({
-        name: (await ctx.db.get("games", gameId))?.name ?? "Anonymous",
-        price,
-        at: _creationTime,
-        ...(bot && { bot }),
-      })),
+      refusals.map(async ({ gameId, price, bot, _creationTime }) => {
+        const played = await ctx.db.get("games", gameId);
+        return {
+          name: played?.name ?? "Anonymous",
+          ...(played && (await isClaimed(ctx, played)) && { claimed: true }),
+          price,
+          at: _creationTime,
+          ...(bot && { bot }),
+        };
+      }),
     );
     return { total: counter?.count ?? 0, rows };
   },

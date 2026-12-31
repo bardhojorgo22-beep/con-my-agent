@@ -1,5 +1,6 @@
 import { ConvexProvider, ConvexReactClient } from 'convex/react';
 import { createRoot } from 'react-dom/client';
+import { createAccount } from './account.js';
 import App from './App.jsx';
 import { askConsent } from './consent.js';
 import { createGame, functionsUrl } from './game.js';
@@ -45,6 +46,12 @@ const game = createGame({
   review: createReview(async () => (await published('runtime/action-transport.js')).reviewActions),
 });
 
+// The optional sign-in comes back to the root of the hosted page, so a copy of the page
+// elsewhere does not offer it. Its policy would not allow WorkOS either.
+const hosted = import.meta.env.DEV || location.origin === new URL(siteUrl).origin;
+const account = hosted && !fake ? createAccount({ apiUrl, game }) : null;
+void account?.comeBack();
+
 // A glob, unlike an import, may find no file.
 const { default: recording } = import.meta.glob('./recording.json', { eager: true })['./recording.json'] ?? {};
 
@@ -54,6 +61,6 @@ const banner = __FAKE_AI__ ? <p className="fake">FAKE AI: scripted replies for t
 createRoot(document.getElementById('root')).render(
   <ConvexProvider client={convex}>
     {banner}
-    <App game={game} recording={recording} />
+    <App game={game} recording={recording} account={account} />
   </ConvexProvider>,
 );

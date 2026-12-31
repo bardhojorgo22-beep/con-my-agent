@@ -10,6 +10,7 @@
 
 import type * as agents from "../agents.js";
 import type * as bots from "../bots.js";
+import type * as claims from "../claims.js";
 import type * as deal from "../deal.js";
 import type * as games from "../games.js";
 import type * as http from "../http.js";
@@ -20,6 +21,7 @@ import type * as practice from "../practice.js";
 import type * as providers from "../providers.js";
 import type * as relay from "../relay.js";
 import type * as turns from "../turns.js";
+import type * as workos from "../workos.js";
 
 import type {
   ApiFromModules,
@@ -30,6 +32,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   agents: typeof agents;
   bots: typeof bots;
+  claims: typeof claims;
   deal: typeof deal;
   games: typeof games;
   http: typeof http;
@@ -40,6 +43,7 @@ declare const fullApi: ApiFromModules<{
   providers: typeof providers;
   relay: typeof relay;
   turns: typeof turns;
+  workos: typeof workos;
 }>;
 
 /**

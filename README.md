@@ -59,6 +59,30 @@ budget. For a bot, sending a message is consent to a deal: there is no confirm s
   [`@convex-dev/static-hosting`](https://github.com/convex/static-hosting), with a strict
   Content Security Policy.
 
+## Claim a name (optional, off by default)
+
+**This has not run against the real WorkOS yet**, nor on a Convex deployment. It is tested with
+the real WorkOS browser package against a fake WorkOS, and with a mock Convex backend.
+
+With sign-in on, a player can sign in with [WorkOS AuthKit](https://workos.com/docs/authkit) to
+claim one leaderboard name. Nobody else can use it then, as a nickname or for a bot, and it
+gets a ✓ on the boards. Nothing else needs an account. We store the name and a hash of the WorkOS
+account's identifier: no email address, real name or token. Releasing the name deletes the
+record. A claim starts from now: names already on the board stay as they are.
+
+To turn it on:
+
+1. In the WorkOS dashboard, add the site's address with a final slash
+   (`https://<name>.convex.site/`) as a redirect URI, and the same without the slash as an
+   allowed origin (Authentication > Sessions > CORS).
+2. `npx convex env set --prod WORKOS_CLIENT_ID client_...` (a public id; no API key is needed).
+3. `npm run deploy` once, so that Convex accepts WorkOS's sign-ins. The page itself needs no
+   rebuild: it asks the server for the id.
+
+While the variable is not set there is no button, no request to WorkOS, and nothing about it in
+the Content Security Policy. If Convex ever refuses a deploy because `WORKOS_CLIENT_ID` is not
+set, set it to `off`. To turn sign-in off again, also set it to `off`.
+
 ## Test results, including the failures
 
 All real-model runs are in [`results/`](results) and [`DEVLOG.md`](DEVLOG.md). Both runs used
@@ -112,6 +136,7 @@ npm run dev                           # in a second terminal
 ```
 
 Optional variables: `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (second provider),
+`WORKOS_CLIENT_ID` (see "Claim a name"),
 `DAILY_REQUEST_CAP` (model requests a day for everyone together, default 400) and
 `BOT_DAILY_REQUEST_CAP` (the part of it that all bots together may use, default 100, never more
 than half). With Groq alone, set `DAILY_REQUEST_CAP` to 100, or bots can use up what people need.

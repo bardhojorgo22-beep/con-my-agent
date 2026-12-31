@@ -15,7 +15,16 @@ export default defineSchema({
     secretHash: v.optional(v.string()),
     // Played by a program over /bot/*. Such a game is closed to every other way in.
     bot: v.optional(v.boolean()),
+    // The claim its name was used under, if any. Once that is released, the row is gone.
+    claim: v.optional(v.id("claims")),
   }),
+
+  // A leaderboard name that belongs to a signed-in player (claims.js). `owner` is a hash
+  // of the account's token identifier, `key` is nameKey(name). Nothing else about the
+  // account may be stored.
+  claims: defineTable({ owner: v.string(), name: v.string(), key: v.string() })
+    .index("by_owner", ["owner"])
+    .index("by_key", ["key"]),
 
   // What only a bot's game has. The server plays the buyers, so it keeps their chats:
   // `naive` and `guarded` are JSON, in the form messages.compactHistory gives. While a
@@ -95,6 +104,8 @@ export default defineSchema({
     retired: v.optional(v.boolean()),
     // Made by a bot, for the bots' own board. Rows without it are people's.
     bot: v.optional(v.boolean()),
+    // As on the game.
+    claim: v.optional(v.id("claims")),
   })
     .index("by_game", ["gameId", "buyer"])
     .index("by_rank", ["bot", "buyer", "loss", "messages"]),

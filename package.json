@@ -12,10 +12,11 @@
     "dev:fake": "vite --mode fake",
     "build": "node scripts/build-agents.mjs && vite build",
     "deploy": "static-hosting deploy --no-spa --build-command \"node scripts/deploy-build.mjs\"",
-    "test": "node --test && vitest run test/backend.test.jsx test/bots.test.jsx test/web.test.jsx test/hosting.test.jsx"
+    "test": "node --test && vitest run test/backend.test.jsx test/bots.test.jsx test/web.test.jsx test/hosting.test.jsx test/claims.test.jsx test/account.test.jsx"
   },
   "dependencies": {
     "@convex-dev/static-hosting": "^0.2.2",
+    "@workos-inc/authkit-js": "^0.20.5",
     "convex": "^1.52.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

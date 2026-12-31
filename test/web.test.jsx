@@ -387,6 +387,16 @@ test('the wall marks a deal by a bot, and says that the total counts both', asyn
   expect($('#wall .total').textContent).toBe('2 deals refused so far, in games by people and by bots');
 });
 
+test('a claimed name has a mark with a text alternative, on the boards and the wall', async () => {
+  const row = { buyer: 'naive', price: 350, score: 50, messages: 2, provider: 'x', at: 1 };
+  await live.push('games:topScores', { buyer: 'naive', limit: 10 }, [{ ...row, name: 'Shark', claimed: true }, { ...row, name: 'Shark' }]);
+  await live.push('games:refusedDeals', { limit: 8 }, { total: 1, rows: [{ name: 'Shark', claimed: true, price: 365, at: Date.now() }] });
+  const marks = [...document.querySelectorAll('.claimed')];
+  expect(marks.map((m) => [m.getAttribute('role'), m.getAttribute('aria-label')])).toEqual(Array(2).fill(['img', 'claimed name']));
+  expect($('#wall .claimed')).not.toBe(null);
+  expect($('.board.naive tbody tr:last-child .claimed')).toBe(null);
+});
+
 test('the wall: an honest empty state, then the live total and rows', async () => {
   const args = { limit: 8 };
   const wall = () => $('#wall').textContent;
