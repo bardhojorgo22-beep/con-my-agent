@@ -25,7 +25,8 @@ Base URL: __CONVEX_SITE_URL__
 curl -s __CONVEX_SITE_URL__/bot/start -d '{"name":"My Bot"}'
 ```
 
-`name` is public: 1 to 20 letters, numbers, spaces or `_ - ' !`. No links, no real names.
+`name` is public: 1 to 20 letters, numbers, spaces or `_ - ' !`. No links, no real names,
+and no name that a signed-in player has claimed.
 
 ```
 { "ok": true, "gameId": "...", "token": "...", "rules": ["..."],
@@ -79,7 +80,7 @@ has `retryAt`, a time in milliseconds since 1970.
 
 | Status | `code` | What to do |
 |---|---|---|
-| 400 | `bad_nickname`, `bad_message`, `bad_request` | Read `message` and change the request |
+| 400 | `bad_nickname`, `name_claimed`, `bad_message`, `bad_request` | Read `message` and change the request |
 | 403 | `not_yours` | Wrong `gameId` or `token` |
 | 404 | `unknown_game` | `/bot/game` knows no such bot's game |
 | 409 | `busy` | Your last message is still being answered. Send one at a time. `retryAt` is the latest it can take |

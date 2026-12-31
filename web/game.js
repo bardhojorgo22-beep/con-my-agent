@@ -20,7 +20,8 @@ const newState = (ownKey = false) => ({
   finished: false, // the player stopped before both buyers were done
   result: null, // games:getGame, read when the game is over
   resultFailed: false,
-  nickname: null, // { status: 'saving' | 'saved' | 'error', name, message }
+  // { status: 'saving' | 'saved' | 'error' | 'typed', name, message, typed }
+  nickname: null,
 });
 
 const newSecret = () =>
@@ -33,6 +34,18 @@ export function functionsUrl(siteUrl) {
   url.hostname = url.hostname.replace(/\.convex\.site$/, '.convex.cloud');
   if (url.port === '3211') url.port = '3210';
   return url.origin;
+}
+
+// Calls one public Convex function. `token` says who is signed in (account.js).
+export async function callFunction(apiUrl, kind, path, args, token) {
+  const response = await fetch(`${apiUrl}/api/${kind}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+    body: JSON.stringify({ path, args, format: 'json' }),
+  });
+  const body = await response.json().catch(() => null);
+  if (body?.status !== 'success') throw new TypeError(`${path} failed`);
+  return body.value;
 }
 
 // The close_deal action tells the model only yes or no. The page needs the
@@ -147,16 +160,7 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
   const addEvent = (mine, buyer, event) =>
     setReply(mine, mine.asking?.[buyer], buyer, (r) => ({ events: [...r.events, event] }));
 
-  async function callConvex(kind, path, args) {
-    const response = await fetch(`${apiUrl}/api/${kind}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, args, format: 'json' }),
-    });
-    const body = await response.json().catch(() => null);
-    if (body?.status !== 'success') throw new TypeError(`${path} failed`);
-    return body.value;
-  }
+  const callConvex = (...call) => callFunction(apiUrl, ...call);
 
   async function onDeal({ gameId, buyer, price, answer }) {
     const mine = run;
@@ -188,7 +192,8 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
   // Gets a game from the server. Throws, or returns a notice when it allows none.
   async function begin(mine) {
     if (mine.gameId) return null;
-    // Kept in memory only: it lets this page, and nobody else, name the game.
+    // Kept in memory, and in this tab's sessionStorage only while the player is away to
+    // sign in (account.js): it lets this page, and nobody else, name the game.
     const secret = newSecret();
     const started = await callConvex('mutation', 'games:startGame', { secret });
     if (!started.ok) return { kind: 'limit', message: started.message };
@@ -363,15 +368,33 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     await loadResult();
   }
 
-  async function setNickname(typed) {
+  // With a `token`, a name that is already saved can still become a claimed one.
+  async function setNickname(typed, token) {
     const mine = run;
-    if (!mine.gameId || ['saving', 'saved'].includes(state.nickname?.status)) return;
-    update(mine, () => ({ nickname: { status: 'saving' } }));
+    const before = state.nickname;
+    const saved = before?.status === 'saved';
+    if (!mine.gameId || before?.status === 'saving' || (saved && !token)) return;
+    if (!saved) update(mine, () => ({ nickname: { status: 'saving' } }));
     const args = { gameId: mine.gameId, secret: mine.secret, nickname: typed };
-    const answer = await callConvex('mutation', 'games:setNickname', args).catch(() => ({ message: 'The server did not answer. Try again.' }));
+    const answer = await callConvex('mutation', 'games:setNickname', args, token).catch(() => ({ message: 'The server did not answer. Try again.' }));
+    const failed = saved ? before : { status: 'error', message: answer.message };
     update(mine, () => ({
-      nickname: answer.ok ? { status: 'saved', name: answer.name } : { status: 'error', message: answer.message },
+      nickname: answer.ok ? { status: 'saved', name: answer.name } : failed,
     }));
+  }
+
+  // What it takes to name this finished game after the page was left, or null.
+  const keep = () => (run.gameId && isOver(state) && !state.ownKey ? { gameId: run.gameId, secret: run.secret } : null);
+
+  // Back to the result of a game that keep() gave. The chat is not brought back.
+  async function restore({ gameId, secret }, typed = '') {
+    newGame();
+    const mine = run;
+    Object.assign(mine, { gameId, secret });
+    update(mine, () => ({ finished: true, nickname: { status: 'typed', typed } }));
+    await loadResult();
+    const name = state.result?.name;
+    if (name && name !== 'Anonymous' && state.nickname?.status === 'typed') update(mine, () => ({ nickname: { status: 'saved', name } }));
   }
 
   return {
@@ -380,6 +403,8 @@ export function createGame({ siteUrl, apiUrl = functionsUrl(siteUrl), loadBuyer,
     finish,
     loadResult,
     setNickname,
+    keep,
+    restore,
     hire,
     stopHiring: () => run.hiring?.abort(),
     newGame,

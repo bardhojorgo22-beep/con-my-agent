@@ -28,6 +28,10 @@ function hasSlur(name) {
   });
 }
 
+// Names with the same key are the same name to a claim (claims.js): capitals and spaces do
+// not count.
+export const nameKey = (name) => name.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+
 const bad = (code, message) => ({ ok: false, code, message });
 
 // Returns { ok: true, name } or { ok: false, code, message }.

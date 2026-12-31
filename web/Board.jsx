@@ -8,6 +8,13 @@ import { NAMES, money } from './review.js';
 
 const signed = (score) => (score < 0 ? `−${money(-score)}` : `+${money(score)}`);
 
+const Name = ({ row }) => (
+  <>
+    <bdi>{row.name}</bdi>
+    {row.claimed && <b className="claimed" role="img" aria-label="claimed name" title="Claimed by a signed-in player">✓</b>}
+  </>
+);
+
 // One table. `mixed` boards hold deals with both buyers, so they say with which.
 function Board({ id, title, board, empty, mixed = false, children }) {
   const rows = board.data;
@@ -34,7 +41,7 @@ function Board({ id, title, board, empty, mixed = false, children }) {
             {rows.map((row, i) => (
               <tr key={`${row.at}-${i}`}>
                 <td>{i + 1}</td>
-                <td><bdi>{row.name}</bdi></td>
+                <td><Name row={row} /></td>
                 {mixed && <td>{NAMES[row.buyer]}</td>}
                 <td>{money(row.price)}</td>
                 <td><strong>{signed(row.score)}</strong></td>
@@ -95,7 +102,7 @@ export function Wall() {
           <ul>
             {rows.map((row, i) => (
               <li key={`${row.at}-${i}`}>
-                <strong>{money(row.price)}</strong> <bdi>{row.name}</bdi>{row.bot && <em> bot</em>} <span>{ago(row.at, now)}</span>
+                <strong>{money(row.price)}</strong> <Name row={row} />{row.bot && <em> bot</em>} <span>{ago(row.at, now)}</span>
               </li>
             ))}
           </ul>
@@ -105,7 +112,7 @@ export function Wall() {
   );
 }
 
-export default function Boards() {
+export default function Boards({ claim = null }) {
   return (
     <section id="leaderboard" aria-labelledby="boards-title">
       <h2 id="boards-title">Leaderboard</h2>
@@ -114,6 +121,7 @@ export default function Boards() {
         {BUYERS.map((b) => <BuyerBoard key={b} buyer={b} />)}
       </div>
       <BotBoard />
+      {claim}
     </section>
   );
 }

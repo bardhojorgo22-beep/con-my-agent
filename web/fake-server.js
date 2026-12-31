@@ -113,6 +113,7 @@ export function createFakeServer() {
       const out = Date.now() < outUntil;
       return json(200, { status: 'success', value: { ok: !out, code: out ? 'out_for_today' : null, retryAt: out ? outUntil : null } });
     }
+    if (kind === 'query' && path === 'claims:signIn') return json(200, { status: 'success', value: { clientId: null } });
     // The real checks are in convex/nickname.js. This one only refuses dots.
     if (kind === 'mutation' && path === 'games:setNickname') {
       const played = games.get(args.gameId);

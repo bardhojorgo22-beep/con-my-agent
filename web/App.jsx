@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../convex/_generated/api.js';
 import { fairPrice, guardedLimitRange as range, naiveLimit } from '../src/game.json';
 import Boards, { Wall } from './Board.jsx';
+import Claim from './Claim.jsx';
 import GameOver from './GameOver.jsx';
 import { BUYERS, MAX_CHARS, isOver } from './game.js';
 import { Heads, Round, Verdict, lastBlocked } from './Haggle.jsx';
@@ -60,7 +61,8 @@ function Notice({ title, message }) {
   );
 }
 
-export default function App({ game, recording = null }) {
+// `account` is the optional sign-in (account.js). It shows once the server names a client id.
+export default function App({ game, recording = null, account = null }) {
   const state = useSyncExternalStore(game.subscribe, game.getState);
   const [text, setText] = useState('');
   const [draft, setDraft] = useState(null); // { origin, before } or { message }
@@ -77,6 +79,8 @@ export default function App({ game, recording = null }) {
   const blocked = lastBlocked(state.rounds);
   const recorded = isPlayable(recording) ? recording : null;
   const watch = recorded && watching && !closed && !started;
+  const clientId = useQuery({ query: api.claims.signIn, args: {} }).data?.clientId;
+  const claim = account && clientId ? (props) => <Claim account={account} clientId={clientId} {...props} /> : null;
 
   // A tapped button that is gone takes the focus with it.
   function focusLatest() {
@@ -149,7 +153,7 @@ export default function App({ game, recording = null }) {
       </header>
 
       <main>
-        {(started || (!closed && !watch)) && <Heads buyers={state.buyers} started={started} />}
+        {(started || (!closed && !watch && !over)) && <Heads buyers={state.buyers} started={started} />}
 
         <div className="rounds" role="log" aria-label="The haggle">
           {state.rounds.map((round) => (
@@ -177,7 +181,13 @@ export default function App({ game, recording = null }) {
         )}
         {recorded && (watch || closed?.out) && <Recording recording={recorded} onPlay={watch ? () => setWatching(false) : null} />}
         {over && !state.busy && (
-          <GameOver state={state} onNickname={game.setNickname} onRetry={game.loadResult} onNewGame={newGame} />
+          <GameOver
+            state={state}
+            onNickname={account ? account.nameGame : game.setNickname}
+            onRetry={game.loadResult}
+            onNewGame={newGame}
+            claim={claim && ((props) => claim({ place: 'game', ...props }))}
+          />
         )}
 
         {!over && !closed && !watch && (
@@ -248,7 +258,7 @@ export default function App({ game, recording = null }) {
 
         <Wall />
 
-        <Boards />
+        <Boards claim={claim?.({ place: 'board', playing: started && !over })} />
 
         <footer>
           <h2>What is stopping them?</h2>

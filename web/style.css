@@ -497,6 +497,44 @@ input {
   font-weight: 700;
 }
 
+/* the optional claim of a name */
+.claim {
+  max-width: 68ch;
+  margin-top: 12px;
+  font-size: 0.875rem;
+}
+
+.claim:focus {
+  outline: 0;
+  box-shadow: none;
+}
+
+.claim button {
+  padding: 8px 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  letter-spacing: 0;
+  text-align: left;
+  text-decoration: underline;
+  text-transform: none;
+}
+
+.claim .row {
+  gap: 0 18px;
+}
+
+.claim form div {
+  display: flex;
+  gap: 12px;
+  max-width: 420px;
+  margin: 4px 0;
+}
+
+.claimed {
+  margin-left: 4px;
+}
+
 .share img {
   display: block;
   width: 100%;

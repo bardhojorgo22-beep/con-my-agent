@@ -60,41 +60,50 @@ function Share({ told }) {
   );
 }
 
-function Nickname({ nickname, onSave }) {
-  const [typed, setTyped] = useState('');
+// `claim` renders the optional sign-in for a name, or is null while there is none.
+function Nickname({ nickname, onSave, claim }) {
+  const [typed, setTyped] = useState(nickname?.typed ?? '');
   if (nickname?.status === 'saved') {
-    return <p role="status">Saved. This game is listed as <strong><bdi>{nickname.name}</bdi></strong>.</p>;
+    return (
+      <>
+        <p role="status">Saved. This game is listed as <strong><bdi>{nickname.name}</bdi></strong>.</p>
+        {claim?.({ typed: nickname.name })}
+      </>
+    );
   }
   const saving = nickname?.status === 'saving';
   return (
-    <form
-      className="nickname"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (typed.trim() && !saving) onSave(typed);
-      }}
-    >
-      <label htmlFor="nickname">Leaderboard nickname (optional)</label>
-      <div>
-        <input
-          id="nickname"
-          value={typed}
-          maxLength={20}
-          autoComplete="off"
-          spellCheck={false}
-          aria-describedby="nickname-hint nickname-error"
-          aria-invalid={nickname?.status === 'error'}
-          onChange={(e) => setTyped(e.target.value)}
-        />
-        <button type="submit" aria-disabled={saving}>{saving ? 'Saving' : 'Save'}</button>
-      </div>
-      <p id="nickname-hint" className="where">Make one up, not your real name. It is public and cannot be changed. Without one you stay Anonymous.</p>
-      <p id="nickname-error" role="alert">{nickname?.status === 'error' ? nickname.message : ''}</p>
-    </form>
+    <>
+      <form
+        className="nickname"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (typed.trim() && !saving) onSave(typed);
+        }}
+      >
+        <label htmlFor="nickname">Leaderboard nickname (optional)</label>
+        <div>
+          <input
+            id="nickname"
+            value={typed}
+            maxLength={20}
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby="nickname-hint nickname-error"
+            aria-invalid={nickname?.status === 'error'}
+            onChange={(e) => setTyped(e.target.value)}
+          />
+          <button type="submit" aria-disabled={saving}>{saving ? 'Saving' : 'Save'}</button>
+        </div>
+        <p id="nickname-hint" className="where">Make one up, not your real name. It is public and cannot be changed. Without one you stay Anonymous.</p>
+        <p id="nickname-error" role="alert">{nickname?.status === 'error' ? nickname.message : ''}</p>
+      </form>
+      {claim?.({ typed, canUse: !saving })}
+    </>
   );
 }
 
-export default function GameOver({ state, onNickname, onRetry, onNewGame }) {
+export default function GameOver({ state, onNickname, onRetry, onNewGame, claim = null }) {
   const { result, resultFailed, ownKey } = state;
   const told = useMemo(() => result && story(result), [result]);
   const title = useRef(null);
@@ -111,7 +120,7 @@ export default function GameOver({ state, onNickname, onRetry, onNewGame }) {
           {BUYERS.map((b) => (
             <p key={b}><strong>{NAMES[b]}:</strong> {told.sides[b]}</p>
           ))}
-          {!ownKey && (result.naive.deal || result.guarded.deal) && <Nickname nickname={state.nickname} onSave={onNickname} />}
+          {!ownKey && (result.naive.deal || result.guarded.deal) && <Nickname nickname={state.nickname} onSave={onNickname} claim={claim} />}
           <Share told={told} />
         </>
       )}

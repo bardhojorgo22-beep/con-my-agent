@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import schema from "../convex/schema";
 import staticSchema from "../node_modules/@convex-dev/static-hosting/dist/component/schema.js";
 import { buildDist } from "../scripts/build-agents.mjs";
+import { contentSecurityPolicy } from "../scripts/deploy-csp.mjs";
 
 const modules = import.meta.glob("../convex/**/*.js");
 const staticModules = import.meta.glob("../node_modules/@convex-dev/static-hosting/dist/component/**/*.js");
@@ -34,7 +35,8 @@ beforeAll(async () => {
   buildDist({ outDir: dist, siteUrl: SITE });
   const files = [...OPEN, "/site-actions.js", "/runtime/engine.js"].map((path) => [path, readFileSync(join(dist, path), "utf8")]);
   files.push(...DOCS.map((path) => [path, readFileSync(join(dist, path), "utf8")]));
-  files.push(["/index.html", "<!doctype html><title>page</title>"]);
+  const tag = `<meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy({ siteUrl: SITE, cloudUrl: CLOUD })}">`;
+  files.push(["/index.html", `<!doctype html>${tag}<title>page</title>`]);
   await t.runInComponent("staticHosting", async (ctx) => {
     for (const [path, text] of files) {
       const storageId = await ctx.storage.store(new Blob([text]));
@@ -70,6 +72,28 @@ describe("hosted files", () => {
       );
       expect(policy).toContain("frame-ancestors 'none'");
       expect(policy).not.toMatch(/unsafe-|\*/);
+    }
+  });
+
+  test("WorkOS is in the policy only while sign-in is on, in the header and in the page's own tag", async () => {
+    const off = await get("/");
+    expect(off.headers.get("Content-Security-Policy") + (await off.text())).not.toContain("workos");
+    vi.stubEnv("WORKOS_CLIENT_ID", "client_01TEST");
+    try {
+      const on = await get("/");
+      const allowed = "https://api.groq.com/openai/v1/ https://api.workos.com/user_management/;";
+      expect(on.headers.get("Content-Security-Policy")).toBe(
+        off.headers.get("Content-Security-Policy").replace("https://api.groq.com/openai/v1/;", allowed),
+      );
+      expect(await on.text()).toContain(allowed);
+      // Another text, so another ETag: a browser never keeps the page of the other setting.
+      const etag = on.headers.get("ETag");
+      expect(etag).toMatch(/^".+"$/);
+      expect(etag).not.toBe(off.headers.get("ETag"));
+      expect((await get("/", { headers: { "If-None-Match": etag } })).status).toBe(304);
+      expect((await get("/", { headers: { "If-None-Match": off.headers.get("ETag") } })).status).toBe(200);
+    } finally {
+      vi.stubEnv("WORKOS_CLIENT_ID", undefined);
     }
   });
 

@@ -10,6 +10,7 @@ import game from "../src/game.json";
 import { api, internal } from "./_generated/api";
 import { httpAction, internalMutation, internalQuery } from "./_generated/server";
 import { AGENTS, HELPERS } from "./agents";
+import { NAME_CLAIMED, claimOf } from "./claims";
 import { chatOf, dealOf, insertGame, refuse, settleDeal } from "./games";
 import { DAY, MINUTE, isFull, sha256, take, visitorId } from "./limits";
 import { MAX_USER_CHARS, closePrices, compactHistory, helperRequest, normalize } from "./messages";
@@ -70,6 +71,8 @@ export const start = internalMutation({
   handler: async (ctx, { name, tokenHash }) => {
     const checked = checkNickname(name);
     if (!checked.ok) return error(400, checked.code, checked.message);
+    // A bot has no account, so a claimed name is never its own.
+    if (await claimOf(ctx, checked.name)) return error(400, "name_claimed", NAME_CLAIMED);
     const visitor = await visitorId(ctx);
     const full =
       // No game for a bot that could not say anything in it.

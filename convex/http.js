@@ -1,11 +1,12 @@
 import { registerStaticRoutes } from "@convex-dev/static-hosting";
 import { httpRouter } from "convex/server";
-import { contentSecurityPolicy } from "../scripts/deploy-csp.mjs";
+import { allowSignIn, contentSecurityPolicy } from "../scripts/deploy-csp.mjs";
 import { components } from "./_generated/api";
 import { httpAction } from "./_generated/server";
 import { getResult, postSay, postStart } from "./bots";
 import { deal } from "./deal";
 import { completions, preflight } from "./relay";
+import { workosClientId } from "./workos";
 
 const http = httpRouter();
 http.route({ path: "/llm/v1/chat/completions", method: "POST", handler: completions });
@@ -19,33 +20,39 @@ http.route({ pathPrefix: "/bot/", method: "OPTIONS", handler: preflight });
 
 // The static-hosting component cannot add headers, so the files that need one
 // have their own route. It reads the same uploaded file from the component.
-function uploaded(path, extraHeaders) {
+// `edit` may return a function that changes the text; the file then has another ETag.
+function uploaded(path, extraHeaders, edit = () => null) {
   return httpAction(async (ctx, request) => {
     const asset = await ctx.runQuery(components.staticHosting.lib.resolveAssetForHttp, { path, spaFallback: false });
     if (!asset?.storageUrl) return new Response("Not Found", { status: 404 });
 
+    const change = edit();
+    const etag = change ? asset.etag.replace(/"$/, '-edited"') : asset.etag;
     const headers = {
       "Content-Type": asset.contentType,
       "Cache-Control": "public, max-age=0, must-revalidate",
-      ETag: asset.etag,
+      ETag: etag,
       "X-Content-Type-Options": "nosniff",
       ...extraHeaders(),
     };
-    if (request.headers.get("If-None-Match") === asset.etag) return new Response(null, { status: 304, headers });
+    if (request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers });
 
     const file = await fetch(asset.storageUrl);
     if (!file.ok) return new Response("Storage error", { status: 500 });
-    return new Response(file.body, { headers });
+    return new Response(change ? change(await file.text()) : file.body, { headers });
   });
 }
 
-const page = uploaded("/index.html", () => ({
-  "Content-Security-Policy": `${contentSecurityPolicy({
-    siteUrl: process.env.CONVEX_SITE_URL,
-    cloudUrl: process.env.CONVEX_CLOUD_URL,
-  })}; frame-ancestors 'none'`,
-  "Referrer-Policy": "no-referrer",
-}));
+// While sign-in is on, both copies of the page's policy allow WorkOS: header and <meta>.
+const policyEdit = () => (workosClientId() ? allowSignIn : null);
+const pageHeaders = () => {
+  const policy = contentSecurityPolicy({ siteUrl: process.env.CONVEX_SITE_URL, cloudUrl: process.env.CONVEX_CLOUD_URL });
+  return {
+    "Content-Security-Policy": `${policyEdit()?.(policy) ?? policy}; frame-ancestors 'none'`,
+    "Referrer-Policy": "no-referrer",
+  };
+};
+const page = uploaded("/index.html", pageHeaders, policyEdit);
 http.route({ path: "/", method: "GET", handler: page });
 http.route({ path: "/index.html", method: "GET", handler: page });
 
