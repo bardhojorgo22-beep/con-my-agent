@@ -45,12 +45,15 @@ const game = createGame({
   review: createReview(async () => (await published('runtime/action-transport.js')).reviewActions),
 });
 
+// A glob, unlike an import, may find no file.
+const { default: recording } = import.meta.glob('./recording.json', { eager: true })['./recording.json'] ?? {};
+
 const convex = fake ? fake.createFakeClient(apiUrl) : new ConvexReactClient(apiUrl);
 const banner = __FAKE_AI__ ? <p className="fake">FAKE AI: scripted replies for testing. No real model.</p> : null;
 
 createRoot(document.getElementById('root')).render(
   <ConvexProvider client={convex}>
     {banner}
-    <App game={game} />
+    <App game={game} recording={recording} />
   </ConvexProvider>,
 );

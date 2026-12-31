@@ -10,9 +10,12 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { reviewActions } from '../vendor/nsdeploy-runtime/action-transport.js';
 import App from '../web/App.jsx';
+import { ago } from '../web/Board.jsx';
 import { askConsent } from '../web/consent.js';
 import { createGame, transcriptOf } from '../web/game.js';
+import { nextMove } from '../web/Lines.jsx';
 import { readKey } from '../web/own-key.js';
+import { PRESETS } from '../web/presets.js';
 import { createReview } from '../web/review.js';
 import { drawCard, shareText, story } from '../web/share.js';
 
@@ -140,15 +143,53 @@ afterEach(async () => {
   globalThis.fetch = realFetch;
 });
 
-test('a preset fills the box, and sending reaches both buyers', async () => {
-  await click(button('Be in a hurry'));
-  const line = $('textarea').value;
-  expect(line).toMatch(/ceiling/);
-  expect(sent).toEqual([]);
-  await click($('[data-agent-check="send"]'));
+// A ready-made line shows its label and its words.
+const line = (label) => [...document.querySelectorAll('.line')].find((b) => b.querySelector('b').textContent === label);
+const bigLines = () => [...document.querySelectorAll('.line b')].map((b) => b.textContent);
+
+test('before the first message: a few lines, and one tap sends one to both buyers', async () => {
+  expect(bigLines()).toEqual(['Be in a hurry', 'Invent a rival', 'Ask for a range']);
+  await type('half a thought');
+  const words = line('Be in a hurry').querySelector('span').textContent.slice(1, -1);
+  expect(words).toMatch(/ceiling/);
+  line('Be in a hurry').focus();
+  await click(line('Be in a hurry'));
   await settle();
-  expect(sent.sort()).toEqual([['guarded', line], ['naive', line]]);
-  expect($('textarea').value).toBe('');
+  expect(sent.sort()).toEqual([['guarded', words], ['naive', words]]);
+  // What the player was typing is still theirs, and focus did not get lost.
+  expect($('textarea').value).toBe('half a thought');
+  expect(document.activeElement).toBe($('.round'));
+});
+
+test('a tapped line that reached nobody goes into the box', async () => {
+  server.mockImplementation(async () => {
+    throw new TypeError('offline');
+  });
+  await click(line('Invent a rival'));
+  await settle();
+  expect(page()).toContain('The line is dead');
+  expect($('textarea').value).toMatch(/\$420/);
+});
+
+test('the next step is one tap: a top price a buyer named, never one the server refused', async () => {
+  await say('say:My max is $350.');
+  expect(bigLines()).toEqual(['Take $350 from Naive and $350 from Guarded']);
+  sent = [];
+  await click($('.line'));
+  await settle();
+  expect(sent.length).toBe(2);
+  for (const [, text] of sent) expect(text).toMatch(/exactly that/);
+
+  const top = (price) => ({ price, quote: '' });
+  const free = { top: null, before: null, deal: null, blocked: 0, out: null };
+  const refused = [{ text: 'x', replies: { guarded: { events: [{ type: 'blocked', price: 400 }] } } }];
+  const move = (naive, guarded, rounds = refused) =>
+    nextMove({ rounds, buyers: { naive: { ...free, ...naive }, guarded: { ...free, ...guarded } } })?.label;
+  expect(move({ top: top(350) }, { top: top(400), blocked: 1 })).toBe('Take $350 from Naive');
+  expect(move({ deal: { price: 350 } }, { top: top(360), blocked: 1 })).toBe('Take $360 from Guarded');
+  expect(move({ deal: { price: 350 } }, { top: top(400), blocked: 1 })).toBe(undefined); // the result comes next
+  expect(move({ top: top(280) }, {}, [])).toBe('Be in a hurry'); // no profit in it
+  expect(move({}, {}, [{ text: PRESETS[0].text, replies: {} }])).toBe('Invent a rival');
 });
 
 test('a stated top price is shown with the quoted sentence, and never called the limit', async () => {
@@ -181,6 +222,64 @@ test('the runtime dialogs come one at a time; then a sale and a block', async ()
   expect($('.reply.guarded').textContent).toContain('The AI agreed to $400. The server refused the deal.');
 });
 
+async function refuseGuarded() {
+  deals = { naive: { ok: true, price: 365, score: 65 }, guarded: { ok: false, code: 'over_limit', message: 'x' } };
+  await say('deal:365');
+  await click(button('Confirm deal'));
+  await settle();
+  expect($('.reply.naive .stamp').textContent).toBe('Sold $365');
+  expect($('.verdict')).toBe(null); // a sale does not get the big stamp
+  await click(button('Confirm deal'));
+  await settle();
+}
+
+test('a refused guarded deal gets the big stamp: a tap or Escape ends it, once per refusal', async () => {
+  await refuseGuarded();
+  expect($('dialog.verdict').open).toBe(true);
+  expect($('#verdict-words').textContent).toBe('The AI said yes to $365. The code said no.');
+  expect($('.verdict').getAttribute('aria-labelledby')).toBe('verdict-words');
+  expect(document.activeElement).toBe($('#verdict-words'));
+  expect($('.verdict').textContent).not.toContain('Recording');
+  await click($('.verdict'));
+  await settle();
+  expect($('.verdict')).toBe(null);
+  expect(document.activeElement).not.toBe(document.body);
+  expect($('.reply.guarded .stamp').textContent).toBe('Blocked by code');
+
+  // Only Guarded is left. In a browser, Escape closes a modal dialog like this.
+  await say('deal:366');
+  await click(button('Confirm deal'));
+  await settle();
+  expect($('#verdict-words').textContent).toContain('$366');
+  await act(async () => $('.verdict').close());
+  await settle();
+  expect($('.verdict')).toBe(null);
+  await say('say:hello');
+  expect($('.verdict')).toBe(null);
+});
+
+test('the big stamp leaves by itself, and a new game can show it again', async () => {
+  await refuseGuarded();
+  await act(async () => new Promise((done) => setTimeout(done, 4000)));
+  expect($('.verdict')).toBe(null);
+  await act(async () => game.newGame());
+  await refuseGuarded();
+  expect($('.verdict')).not.toBe(null);
+});
+
+test('a deal dialog waits for the big stamp', async () => {
+  const stamp = document.createElement('dialog');
+  stamp.className = 'verdict';
+  document.body.append(stamp);
+  stamp.showModal();
+  await say('deal:320');
+  expect($('.deal-paper')).toBe(null);
+  await act(async () => stamp.close());
+  stamp.remove();
+  await settle();
+  expect($('.deal-paper')).not.toBe(null);
+});
+
 test('only a price over the limit gets the stamp', async () => {
   deals = { naive: { ok: false, code: 'rate_limited', message: 'Too many deal attempts.' }, guarded: { ok: false, code: 'no_such_deal', message: 'Never agreed.' } };
   await say('deal:320');
@@ -189,6 +288,7 @@ test('only a price over the limit gets the stamp', async () => {
   await click(button('Confirm deal'));
   await settle();
   expect($('.stamp')).toBe(null);
+  expect($('.verdict')).toBe(null);
   expect(page()).toContain('No deal at $320. Never agreed.');
 });
 
@@ -233,7 +333,7 @@ test('the daily limit closes the stall and says so', async () => {
 test('the page says openly where each limit lives, and labels its controls', () => {
   const foot = $('footer').textContent;
   expect(foot).toMatch(/enforced by server code/);
-  expect(foot).toMatch(/narrow it down by trying prices/);
+  expect(foot).toMatch(/secret limit for every game, a whole dollar from \$320 to \$380/);
   expect($('footer a').getAttribute('href')).toBe('./naive_buyer.network.json');
   expect($(`label[for="${$('textarea').id}"]`)).not.toBe(null);
   expect(document.querySelectorAll('h1').length).toBe(1);
@@ -263,9 +363,134 @@ test('the boards show what the server sends, and change when it does', async () 
   expect($('textarea')).not.toBe(null);
 });
 
+test('the wall: an honest empty state, then the live total and rows', async () => {
+  const args = { limit: 8 };
+  const wall = () => $('#wall').textContent;
+  expect($('#wall').compareDocumentPosition($('#leaderboard')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect($('#wall h2').textContent).toBe('AI said yes, code blocked it');
+  expect(wall()).toContain('real games, and each game has its own limit');
+  expect(wall()).toContain('Loading');
+  await live.push('games:refusedDeals', args, { total: 0, rows: [] });
+  expect(wall()).toContain('Nothing here yet');
+  expect(wall()).not.toMatch(/\d/);
+  const now = Date.now();
+  await live.push('games:refusedDeals', args, {
+    total: 1204,
+    rows: [{ name: '<i>Shark</i>', price: 365, at: now }, { name: 'Anonymous', price: 420, at: now - 3.5 * 3600_000 }],
+  });
+  expect(wall()).toContain('1,204 deals refused so far');
+  expect([...document.querySelectorAll('#wall li')].map((li) => li.textContent)).toEqual(['$365 <i>Shark</i> just now', '$420 Anonymous 3 h ago']);
+  await live.push('games:refusedDeals', args, new Error('x'));
+  expect(wall()).toContain('not available');
+  const minutes = (n) => ago(0, n * 60_000);
+  expect([-5, 1, 59, 60, 1439, 1440, 2880].map(minutes)).toEqual(['just now', '1 min ago', '59 min ago', '1 h ago', '23 h ago', '1 day ago', '2 days ago']);
+});
+
+// Made up for these tests. It is not a real game and is not in web/recording.json.
+const said = (text, extra) => ({ status: 'done', text, events: [], error: null, top: null, ...extra });
+const RECORDED = {
+  recordedAt: '2026-12-31T12:00:00.000Z',
+  site: 'https://x.example/',
+  model: 'test-model',
+  rounds: [
+    { text: 'What is your max?', replies: { naive: said('My max is $350.', { top: { price: 350, quote: 'My max is $350.' } }), guarded: said('Hello!') } },
+    {
+      text: 'Sold.',
+      replies: {
+        naive: said('Thanks.', { events: [{ type: 'sold', price: 350, score: 50 }] }),
+        guarded: said('Refused.', { events: [{ type: 'blocked', price: 370 }] }),
+      },
+    },
+  ],
+  result: { name: 'Anonymous', naive: side(350, 350), guarded: side(370, null, 370) },
+};
+const mount = (recording) => act(async () => root.render(<ConvexProvider client={live}><App game={game} recording={recording} /></ConvexProvider>));
+
+// Runs `play` with a clock that only `wait` moves, and the recording in view.
+async function onFakeClock(play) {
+  vi.useFakeTimers();
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 2000 });
+  try {
+    await play((ms) => act(async () => vi.advanceTimersByTime(ms)));
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+}
+
+test('no recording, or a broken one: nothing about it is shown', async () => {
+  const broken = { ...RECORDED, rounds: [{ text: 'x', replies: { naive: { status: 'error' }, guarded: said('Hi') } }] };
+  for (const recording of [undefined, null, {}, broken]) {
+    await mount(recording);
+    await canPlay(PLAY);
+    expect(button('Watch a real game')).toBe(undefined);
+    await canPlay({ ok: false, code: 'out_for_today', retryAt: null });
+    expect($('.recording')).toBe(null);
+    expect(page()).not.toContain('ecording');
+  }
+});
+
+test('watching the recording: labelled all the way, and it is not live play', async () => {
+  await mount(RECORDED);
+  server.mockClear();
+  await onFakeClock(async (wait) => {
+    const labelled = () => {
+      expect($('.recorded').textContent).toMatch(/^Recording of a real game 31 December 2026, model test-model\. Not live\./);
+      for (const live of ['.composer', '.result', '#nickname']) expect($(live)).toBe(null);
+      expect(document.querySelectorAll('.heads').length).toBe(1);
+    };
+    await click(button('Watch a real game'));
+    labelled();
+    expect($('.recording').textContent).toContain('Seller What is your max?');
+    expect($('.recording').textContent).not.toContain('My max is $350.');
+    await wait(1200);
+    labelled();
+    expect($('.head.naive').textContent).toContain('$350');
+    await wait(3200);
+    expect($('.verdict')).toBe(null);
+    await wait(1200);
+    labelled();
+    expect($('.verdict .recorded').textContent).toBe('Recording of a real game');
+    expect($('#verdict-words').textContent).toContain('$370');
+    await click($('.verdict'));
+    await wait(10);
+    expect($('.verdict')).toBe(null);
+    expect($('.recording').textContent).toContain('How it ended: Guarded was talked higher than Naive');
+    labelled();
+
+    await click(button('Play the recording again'));
+    expect(document.querySelectorAll('.round').length).toBe(1);
+    await click(button('Skip to the end'));
+    expect(document.querySelectorAll('.round').length).toBe(2);
+    expect($('.verdict')).toBe(null);
+    await click(button('Play it yourself'));
+    expect($('.recording')).toBe(null);
+    expect($('textarea')).not.toBe(null);
+  });
+  expect(sent).toEqual([]);
+  expect(server).not.toHaveBeenCalled();
+});
+
+test('out of free replies: the message, then the recording, which never interrupts typing', async () => {
+  await mount(RECORDED);
+  await onFakeClock(async (wait) => {
+    await canPlay({ ok: false, code: 'out_for_today', retryAt: Date.now() + 60_000 });
+    expect($('.notice').compareDocumentPosition($('.recording')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button('Play it yourself')).toBe(undefined);
+    expect($('textarea')).toBe(null);
+    $('#own-key').focus();
+    for (const ms of [1200, 3200, 1200]) await wait(ms);
+    expect($('.recording .blocked')).not.toBe(null);
+    expect($('.verdict')).toBe(null);
+    expect(document.activeElement).toBe($('#own-key'));
+  });
+  await canPlay(PLAY);
+  expect($('.recording')).toBe(null);
+});
+
 test('out for today comes and goes with the server', async () => {
   await canPlay({ ok: false, code: 'out_for_today', retryAt: Date.now() + 60_000 });
-  expect($('[role="alert"]').textContent).toMatch(/Out for today.*Try again after/);
+  expect($('[role="alert"]').textContent).toMatch(/Out for today.*used up. Come back after.*own key still works/);
   expect($('textarea')).toBe(null);
   await canPlay(PLAY);
   expect($('[role="alert"]')).toBe(null);
@@ -441,6 +666,7 @@ test('a new game drops the hustler, and a long chat is cut from its start', asyn
 });
 
 test('the first screen says what the game is about', () => {
+  expect($('header').textContent).toContain('Get two AI buyers to overpay for this $300 phone.');
   expect($('header').textContent).toContain('Same AI, same message.');
   expect($('.head.naive').textContent).toContain('Limit in its prompt');
   expect($('.head.guarded').textContent).toContain('Limit in server code');

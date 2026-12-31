@@ -9,6 +9,9 @@ export function createReview(loadReviewActions) {
   return (buyer, items) => {
     const ask = async () => {
       const reviewActions = await loadReviewActions();
+      // The big stamp for the other buyer's refused deal has its moment first.
+      const stamp = document.querySelector('dialog.verdict[open]');
+      if (stamp) await new Promise((done) => stamp.addEventListener('close', done, { once: true }));
       const answer = reviewActions(items, `${NAMES[buyer]} wants to buy for ${items.map((i) => money(i.arguments.price)).join(' and ')}`);
       const dialog = document.body.lastElementChild;
       dialog.classList.add('deal-paper');
