@@ -190,3 +190,20 @@ Result: PASS. The files and the page meet the Stage 1 criteria.
 Tests: `npm test` 99 of 99 (node) and 94 of 94 (vitest).
 
 Not checked: an own-key game with a real key, a real phone, a screen reader.
+
+## 2026-12-31: a $350 guarded deal on the board
+
+The guarded board showed $350 while the page says $305 to $345. The server record: a test game of
+ours, 02:09 UTC, that had drawn a limit of $357 from the first per-game range, $320 to $380. So
+the server was right to accept it; the range changed about two minutes later. None of the four
+deals on production was above its own game's limit.
+
+The deal contradicts the rules now shown, so it was taken off the guarded board. The record is
+kept with `retired: true`:
+
+```
+$ npx convex run --prod games:retireOldRangeDeals
+```
+
+A new test covers prices above and at a game's limit, the board, and this removal.
+`npm test`: 99 of 99 (node) and 95 of 95 (vitest).

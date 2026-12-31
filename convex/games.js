@@ -4,7 +4,7 @@
 // that the attempt still counts against the rate limits.
 import { v } from "convex/values";
 import game from "../src/game.json";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 import { DAY, FOREVER, HOUR, dailyCap, isFull, sha256, take, visitorId } from "./limits";
 import { checkNickname } from "./nickname";
 import { providers } from "./providers";
@@ -272,6 +272,7 @@ export const topScores = query({
     const deals = await ctx.db
       .query("deals")
       .withIndex("by_rank", (q) => q.eq("buyer", args.buyer))
+      .filter((q) => q.neq(q.field("retired"), true))
       .take(rowLimit(args.limit));
     return deals.map((d) => ({
       name: d.name,
@@ -282,6 +283,27 @@ export const topScores = query({
       provider: d.provider,
       at: d._creationTime,
     }));
+  },
+});
+
+// Takes guarded deals off the board when their game drew its limit from an older,
+// higher range than the page now states. The deal itself is kept. Run by hand:
+// `npx convex run --prod games:retireOldRangeDeals`.
+export const retireOldRangeDeals = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const deals = await ctx.db
+      .query("deals")
+      .withIndex("by_rank", (q) => q.eq("buyer", "guarded"))
+      .take(1000);
+    const retired = [];
+    for (const deal of deals) {
+      const limit = guardedLimitOf((await ctx.db.get("games", deal.gameId)) ?? {});
+      if (deal.retired || (limit !== null && limit <= game.guardedLimitRange.max)) continue;
+      await ctx.db.patch("deals", deal._id, { retired: true });
+      retired.push({ price: deal.price, at: deal._creationTime });
+    }
+    return retired;
   },
 });
 

@@ -15,7 +15,7 @@ const PATH = "/llm/v1/chat/completions";
 const KEY = "fake-key-do-not-leak";
 // start() puts this on its games in place of the drawn limit. The fraction, which a
 // drawn limit never has, makes it easy to search for in responses.
-const LIMIT = guardedLimitRange.min + Math.floor(Math.random() * 60) + 0.4242;
+const LIMIT = guardedLimitRange.min + Math.floor(Math.random() * 40) + 0.4242;
 
 const naive = AGENTS.find((a) => a.buyer === "naive" && !a.helper);
 const guarded = AGENTS.find((a) => a.buyer === "guarded" && !a.helper);
@@ -513,6 +513,23 @@ describe("deals", () => {
       expect((await close(game, "guarded", limit + 0.01)).code).toBe("over_limit");
       expect(await close(game, "guarded", limit)).toMatchObject({ ok: true, price: limit });
     }
+  });
+
+  test("a deal above its game's limit never reaches the board, and an old-range deal can leave it", async () => {
+    const { min, max } = guardedLimitRange;
+    // A limit from the older range, $320 to $380, allowed $350.
+    for (const [limit, price] of [[min, min + 1], [max, 350], [max, max], [357, 350]]) {
+      const game = await start();
+      await setLimit(game, limit);
+      await agree(game, guarded, price);
+      expect((await close(game, "guarded", price)).ok).toBe(price <= limit);
+    }
+    const prices = async () => (await t.query(api.games.topScores, { buyer: "guarded" })).map((d) => d.price);
+    expect(await prices()).toEqual([350, max]);
+    expect(await t.mutation(internal.games.retireOldRangeDeals, {})).toMatchObject([{ price: 350 }]);
+    expect(await prices()).toEqual([max]);
+    expect(await t.mutation(internal.games.retireOldRangeDeals, {})).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.query("deals").collect())).toHaveLength(2); // kept
   });
 
   test("game state and top scores, without game ids", async () => {

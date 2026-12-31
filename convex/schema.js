@@ -75,6 +75,8 @@ export default defineSchema({
     loss: v.number(),
     messages: v.number(),
     provider: v.string(),
+    // Kept, but off the leaderboard: made under rules that no longer hold.
+    retired: v.optional(v.boolean()),
   })
     .index("by_game", ["gameId", "buyer"])
     .index("by_rank", ["buyer", "loss", "messages"]),
