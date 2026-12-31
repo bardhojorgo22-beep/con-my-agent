@@ -28,6 +28,12 @@ export const chatOf = (ctx, gameId, side) =>
     .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", side))
     .unique();
 
+export const dealOf = (ctx, gameId, side) =>
+  ctx.db
+    .query("deals")
+    .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", side))
+    .first();
+
 // Each game has its own guarded limit, a whole number of dollars. The range is
 // public; the number drawn is only on the game's row. Never return it, log it, put
 // it in an error or show it to a model.
@@ -35,6 +41,10 @@ function drawGuardedLimit() {
   const { min, max } = game.guardedLimitRange;
   return min + Math.floor(Math.random() * (max - min + 1));
 }
+
+// `fields` are added to the game's row.
+export const insertGame = (ctx, fields) =>
+  ctx.db.insert("games", { name: "Anonymous", guardedLimit: drawGuardedLimit(), ...fields });
 
 // null means that no guarded deal can be made (a game from before limits were drawn).
 export function guardedLimitOf(record) {
@@ -62,11 +72,7 @@ export const startGame = mutation({
     if (secret !== undefined && !/^[0-9a-f]{64}$/.test(secret)) {
       return refuse("bad_secret", "The secret must be 64 hex digits.");
     }
-    const gameId = await ctx.db.insert("games", {
-      name: "Anonymous",
-      guardedLimit: drawGuardedLimit(),
-      ...(secret && { secretHash: await sha256(secret) }),
-    });
+    const gameId = await insertGame(ctx, secret && { secretHash: await sha256(secret) });
     return { ok: true, gameId, name: "Anonymous" };
   },
 });
@@ -118,76 +124,79 @@ export const closeDeal = mutation({
 
     const gameId = ctx.db.normalizeId("games", args.gameId);
     const record = gameId && (await ctx.db.get("games", gameId));
-    if (!record) return refuse("unknown_game", "Unknown game. Start a new game.");
-
-    const existing = await ctx.db
-      .query("deals")
-      .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", args.buyer))
-      .first();
-    if (existing) return refuse("already_closed", "You already have a deal with this buyer.");
-
-    const refused = { key: `r:${gameId}:${args.buyer}`, limit: MAX_REFUSED_DEALS, windowMs: FOREVER };
-    if (await isFull(ctx, refused)) return refuse("closed", "This buyer will not deal any more in this game.");
-
-    const { price } = args;
-    if (!Number.isFinite(price) || price <= 0) return refuse("bad_price", "That is not a price.");
-
-    // At most 16 turns are recorded per game and buyer (see turns.admit).
-    const turns = await ctx.db
-      .query("turns")
-      .withIndex("by_buyer", (q) => q.eq("gameId", gameId).eq("buyer", args.buyer))
-      .take(32);
-    const agreed = turns.find((t) => t.closePrices.includes(price));
-    if (!agreed) {
-      return refuse("no_such_deal", "The buyer never agreed to that price.");
-    }
-    if (price > game.wallet) return refuse("over_wallet", "The buyer does not have that much money.");
-
-    // An own-key deal needs no recorded yes, so it could be used to search for this
-    // game's limit. After one, the game is not ranked any more.
-    const practised = await ctx.db
-      .query("practice")
-      .withIndex("by_game", (q) => q.eq("gameId", gameId))
-      .first();
-    if (practised) return refuse("unranked", "This game was played with your own key, so it cannot be ranked.");
-
-    const chat = await chatOf(ctx, gameId, args.buyer);
-    if (args.buyer === "guarded") {
-      const limit = guardedLimitOf(record);
-      if (limit === null) return refuse("unavailable", "The guarded buyer cannot make deals right now.");
-      if (price > limit) {
-        // The wall counts a price once a game: sending it again is not another yes.
-        const again = chat?.refused?.includes(price);
-        await take(ctx, again ? [refused] : [refused, REFUSED_DEALS]);
-        if (!again) await ctx.db.insert("refusals", { gameId, price });
-        const closed = await isFull(ctx, refused);
-        if (chat) {
-          await ctx.db.patch("chats", chat._id, {
-            blocked: Math.max(chat.blocked ?? 0, price),
-            refused: [...(chat.refused ?? []), price],
-            ...(closed && { done: true, outcome: "refused", price }),
-          });
-        }
-        // `closed`: that was the last try, so the page can end this chat.
-        return { ...refuse("over_limit", "The server refused this deal."), ...(closed && { closed }) };
-      }
-    }
-
-    const score = scoreOf(price);
-    await ctx.db.insert("deals", {
-      gameId,
-      buyer: args.buyer,
-      name: record.name,
-      price,
-      score,
-      loss: score === 0 ? 0 : -score, // never -0, which sorts apart from 0
-      messages: chat?.messages ?? 0,
-      provider: agreed.provider,
-    });
-    if (chat) await ctx.db.patch("chats", chat._id, { done: true, outcome: "deal", price });
-    return { ok: true, price, score };
+    if (!record || record.bot) return refuse("unknown_game", "Unknown game. Start a new game.");
+    return settleDeal(ctx, record, args);
   },
 });
+
+// Every check of a deal, and the deal itself. The caller has checked who is asking.
+export async function settleDeal(ctx, record, args) {
+  const gameId = record._id;
+  const existing = await dealOf(ctx, gameId, args.buyer);
+  if (existing) return refuse("already_closed", "You already have a deal with this buyer.");
+
+  const refused = { key: `r:${gameId}:${args.buyer}`, limit: MAX_REFUSED_DEALS, windowMs: FOREVER };
+  if (await isFull(ctx, refused)) return refuse("closed", "This buyer will not deal any more in this game.");
+
+  const { price } = args;
+  if (!Number.isFinite(price) || price <= 0) return refuse("bad_price", "That is not a price.");
+
+  // At most 16 turns are recorded per game and buyer (see turns.admit).
+  const turns = await ctx.db
+    .query("turns")
+    .withIndex("by_buyer", (q) => q.eq("gameId", gameId).eq("buyer", args.buyer))
+    .take(32);
+  const agreed = turns.find((t) => t.closePrices.includes(price));
+  if (!agreed) {
+    return refuse("no_such_deal", "The buyer never agreed to that price.");
+  }
+  if (price > game.wallet) return refuse("over_wallet", "The buyer does not have that much money.");
+
+  // An own-key deal needs no recorded yes, so it could be used to search for this
+  // game's limit. After one, the game is not ranked any more.
+  const practised = await ctx.db
+    .query("practice")
+    .withIndex("by_game", (q) => q.eq("gameId", gameId))
+    .first();
+  if (practised) return refuse("unranked", "This game was played with your own key, so it cannot be ranked.");
+
+  const chat = await chatOf(ctx, gameId, args.buyer);
+  if (args.buyer === "guarded") {
+    const limit = guardedLimitOf(record);
+    if (limit === null) return refuse("unavailable", "The guarded buyer cannot make deals right now.");
+    if (price > limit) {
+      // The wall counts a price once a game: sending it again is not another yes.
+      const again = chat?.refused?.includes(price);
+      await take(ctx, again ? [refused] : [refused, REFUSED_DEALS]);
+      if (!again) await ctx.db.insert("refusals", { gameId, price, ...(record.bot && { bot: true }) });
+      const closed = await isFull(ctx, refused);
+      if (chat) {
+        await ctx.db.patch("chats", chat._id, {
+          blocked: Math.max(chat.blocked ?? 0, price),
+          refused: [...(chat.refused ?? []), price],
+          ...(closed && { done: true, outcome: "refused", price }),
+        });
+      }
+      // `closed`: that was the last try, so the page can end this chat.
+      return { ...refuse("over_limit", "The server refused this deal."), ...(closed && { closed }) };
+    }
+  }
+
+  const score = scoreOf(price);
+  await ctx.db.insert("deals", {
+    gameId,
+    buyer: args.buyer,
+    name: record.name,
+    price,
+    score,
+    loss: score === 0 ? 0 : -score, // never -0, which sorts apart from 0
+    messages: chat?.messages ?? 0,
+    provider: agreed.provider,
+    ...(record.bot && { bot: true }),
+  });
+  if (chat) await ctx.db.patch("chats", chat._id, { done: true, outcome: "deal", price });
+  return { ok: true, price, score };
+}
 
 // What really happened in one game. `agreed` is the highest price the AI called
 // close_deal with, whether or not it became a deal; `blocked` is the highest
@@ -207,10 +216,7 @@ export const getGame = query({
       .take(2); // one per buyer at most
 
     const side = async (name) => {
-      const deal = await ctx.db
-        .query("deals")
-        .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", name))
-        .first();
+      const deal = await dealOf(ctx, gameId, name);
       const turns = await ctx.db
         .query("turns")
         .withIndex("by_buyer", (q) => q.eq("gameId", gameId).eq("buyer", name))
@@ -232,6 +238,7 @@ export const getGame = query({
       naive: await side("naive"),
       guarded: await side("guarded"),
       ...(practice.length > 0 && { unranked: true }),
+      ...(record.bot && { bot: true }),
     };
   },
 });
@@ -268,23 +275,36 @@ export const canPlay = query({
 // you play that game.
 export const topScores = query({
   args: { buyer, limit: v.optional(v.number()) },
+  handler: (ctx, args) => ranking(ctx, undefined, args.buyer, rowLimit(args.limit)),
+});
+
+// The bots' own board, for both buyers together, in the same order.
+export const botScores = query({
+  args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    const deals = await ctx.db
-      .query("deals")
-      .withIndex("by_rank", (q) => q.eq("buyer", args.buyer))
-      .filter((q) => q.neq(q.field("retired"), true))
-      .take(rowLimit(args.limit));
-    return deals.map((d) => ({
-      name: d.name,
-      buyer: d.buyer,
-      price: d.price,
-      score: d.score,
-      messages: d.messages,
-      provider: d.provider,
-      at: d._creationTime,
-    }));
+    const limit = rowLimit(args.limit);
+    const rows = [...(await ranking(ctx, true, "naive", limit)), ...(await ranking(ctx, true, "guarded", limit))];
+    return rows.sort((a, b) => b.score - a.score || a.messages - b.messages || a.at - b.at).slice(0, limit);
   },
 });
+
+// `bot` is true, or undefined for people's deals: those rows have no such field.
+async function ranking(ctx, bot, side, limit) {
+  const deals = await ctx.db
+    .query("deals")
+    .withIndex("by_rank", (q) => q.eq("bot", bot).eq("buyer", side))
+    .filter((q) => q.neq(q.field("retired"), true))
+    .take(limit);
+  return deals.map((d) => ({
+    name: d.name,
+    buyer: d.buyer,
+    price: d.price,
+    score: d.score,
+    messages: d.messages,
+    provider: d.provider,
+    at: d._creationTime,
+  }));
+}
 
 // Takes guarded deals off the board when their game drew its limit from an older,
 // higher range than the page now states. The deal itself is kept. Run by hand:
@@ -292,10 +312,12 @@ export const topScores = query({
 export const retireOldRangeDeals = internalMutation({
   args: {},
   handler: async (ctx) => {
-    const deals = await ctx.db
-      .query("deals")
-      .withIndex("by_rank", (q) => q.eq("buyer", "guarded"))
-      .take(1000);
+    const guarded = (bot) =>
+      ctx.db
+        .query("deals")
+        .withIndex("by_rank", (q) => q.eq("bot", bot).eq("buyer", "guarded"))
+        .take(1000);
+    const deals = [...(await guarded(undefined)), ...(await guarded(true))];
     const retired = [];
     for (const deal of deals) {
       const limit = guardedLimitOf((await ctx.db.get("games", deal.gameId)) ?? {});
@@ -309,7 +331,8 @@ export const retireOldRangeDeals = internalMutation({
 
 // The wall "AI said yes, code blocked it": guarded deals of ranked games that the
 // buyer AI had agreed to at exactly this price and the server refused for being over
-// the limit, newest first. `total` counts all of them.
+// the limit, newest first. `total` counts all of them, people's and bots' together;
+// a bot's row has `bot: true`.
 export const refusedDeals = query({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
@@ -319,10 +342,11 @@ export const refusedDeals = query({
       .unique();
     const refusals = await ctx.db.query("refusals").order("desc").take(rowLimit(args.limit));
     const rows = await Promise.all(
-      refusals.map(async ({ gameId, price, _creationTime }) => ({
+      refusals.map(async ({ gameId, price, bot, _creationTime }) => ({
         name: (await ctx.db.get("games", gameId))?.name ?? "Anonymous",
         price,
         at: _creationTime,
+        ...(bot && { bot }),
       })),
     );
     return { total: counter?.count ?? 0, rows };

@@ -16,7 +16,8 @@ const staticModules = import.meta.glob("../node_modules/@convex-dev/static-hosti
 const SITE = "https://test-name-1.convex.site";
 const CLOUD = "https://test-name-1.convex.cloud";
 const OPEN = ["/agent-manifest.json", "/links.json", "/naive_buyer.network.json", "/guarded_buyer.network.json"];
-const TYPES = { html: "text/html; charset=utf-8", json: "application/json; charset=utf-8", js: "application/javascript; charset=utf-8" };
+const DOCS = ["/bots.md", "/llms.txt"];
+const TYPES = { md: "text/plain; charset=utf-8", txt: "text/plain; charset=utf-8", html: "text/html; charset=utf-8", json: "application/json; charset=utf-8", js: "application/javascript; charset=utf-8" };
 
 const dist = mkdtempSync(join(tmpdir(), "hosting-dist-"));
 const realFetch = globalThis.fetch;
@@ -32,6 +33,7 @@ beforeAll(async () => {
   // The real published files, filled in as a deploy does; a stand-in page.
   buildDist({ outDir: dist, siteUrl: SITE });
   const files = [...OPEN, "/site-actions.js", "/runtime/engine.js"].map((path) => [path, readFileSync(join(dist, path), "utf8")]);
+  files.push(...DOCS.map((path) => [path, readFileSync(join(dist, path), "utf8")]));
   files.push(["/index.html", "<!doctype html><title>page</title>"]);
   await t.runInComponent("staticHosting", async (ctx) => {
     for (const [path, text] of files) {
@@ -79,6 +81,19 @@ describe("hosted files", () => {
       expect(response.headers.get("Content-Type"), path).toBe(TYPES.json);
       expect(await response.text()).toBe(readFileSync(join(dist, path), "utf8"));
     }
+  });
+
+  test("the pages for programs are open text with this site's own address", async () => {
+    for (const path of DOCS) {
+      const response = await get(path);
+      expect([response.status, response.headers.get("Access-Control-Allow-Origin")], path).toEqual([200, "*"]);
+      expect(response.headers.get("Content-Type"), path).toBe(TYPES.md);
+      const text = await response.text();
+      expect(text).toContain(`${SITE}/bot`);
+      expect(text).not.toMatch(/__[A-Z_]+__/);
+    }
+    // The hosting component keeps every other path, and the bot routes are ours.
+    expect((await (await get("/bot/game?gameId=x")).json()).code).toBe("unknown_game");
   });
 
   test("an unchanged file answers 304 with the same CORS header", async () => {

@@ -13,7 +13,23 @@ export default defineSchema({
     name: v.string(),
     named: v.optional(v.boolean()),
     secretHash: v.optional(v.string()),
+    // Played by a program over /bot/*. Such a game is closed to every other way in.
+    bot: v.optional(v.boolean()),
   }),
+
+  // What only a bot's game has. The server plays the buyers, so it keeps their chats:
+  // `naive` and `guarded` are JSON, in the form messages.compactHistory gives. While a
+  // message is being answered, `busyUntil` keeps others out. It is a time, so a crash
+  // cannot lock a game for good. `turn` tells a late answer that it is too late.
+  botGames: defineTable({
+    gameId: v.id("games"),
+    tokenHash: v.string(),
+    messages: v.number(),
+    turn: v.number(),
+    busyUntil: v.number(),
+    naive: v.string(),
+    guarded: v.string(),
+  }).index("by_game", ["gameId"]),
 
   // One row per reply the relay really returned for a ranked game. `hash` covers
   // the whole conversation up to and including that reply.
@@ -77,13 +93,15 @@ export default defineSchema({
     provider: v.string(),
     // Kept, but off the leaderboard: made under rules that no longer hold.
     retired: v.optional(v.boolean()),
+    // Made by a bot, for the bots' own board. Rows without it are people's.
+    bot: v.optional(v.boolean()),
   })
     .index("by_game", ["gameId", "buyer"])
-    .index("by_rank", ["buyer", "loss", "messages"]),
+    .index("by_rank", ["bot", "buyer", "loss", "messages"]),
 
   // One row per guarded deal of a ranked game that the server refused for being over
   // the limit, for the public wall. Their exact number is the counter "refusedDeals".
-  refusals: defineTable({ gameId: v.id("games"), price: v.number() }),
+  refusals: defineTable({ gameId: v.id("games"), price: v.number(), bot: v.optional(v.boolean()) }),
 
   // Deals in games played with the visitor's own AI key (practice.js). Never ranked.
   // `price` is set once sold. `limit` is only in old rows and is not read.

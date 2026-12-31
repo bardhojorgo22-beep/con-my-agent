@@ -102,6 +102,9 @@ export function createFakeServer() {
     if (kind === 'query' && path === 'games:topScores') {
       return json(200, { status: 'success', value: boards[args.buyer].slice(0, args.limit).map(({ game, ...row }) => row) });
     }
+    if (kind === 'query' && path === 'games:botScores') {
+      return json(200, { status: 'success', value: [{ name: '(fake) Robo', buyer: 'naive', price: 345, score: 45, messages: 3, at: 4 }] });
+    }
     if (kind === 'query' && path === 'games:refusedDeals') {
       const rows = refused.slice(0, args.limit).map(({ game, ...row }) => row);
       return json(200, { status: 'success', value: { total: refused.length, rows } });

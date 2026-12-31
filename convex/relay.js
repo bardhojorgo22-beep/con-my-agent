@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
 import { HELPERS, isHustler } from "./agents";
 import { BadRequest, MAX_BODY_BYTES, canonicalReply, checkRequest, providerMessages } from "./messages";
+import { MINUTE } from "./limits";
 import { outUntil, providers } from "./providers";
 
 const MAX_OUTPUT_TOKENS = 600;
@@ -11,7 +12,7 @@ const PROVIDER_TIMEOUT_MS = 30_000;
 export function corsHeaders(request) {
   return {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers":
       request.headers.get("Access-Control-Request-Headers") ?? "Content-Type, Authorization, X-Game-Id, X-Buyer",
     "Access-Control-Max-Age": "86400",
@@ -119,6 +120,95 @@ function unrankedResults(history, clientResults) {
   return results;
 }
 
+export const NO_ANSWER = { status: 502, code: "provider_error", message: "The model could not answer. Try sending that again." };
+
+// Checks one chat request, counts it and sends it to a provider. Returns { error } or
+// { response, history, stream, save }. A reply counts only once `save` was given it.
+// `ranked` is { gameId, buyer } or null. Throws BadRequest.
+async function relay(ctx, { body, side, ranked, bot }) {
+  const { agent, history, clientResults, cancelled, stream } = checkRequest(body, side);
+
+  if (providers().length === 0) {
+    return { error: { status: 503, code: "not_configured", message: "No model provider is configured." } };
+  }
+
+  const historyJson = JSON.stringify(history);
+  const admitted = await ctx.runMutation(internal.turns.admit, {
+    ranked,
+    history: historyJson,
+    role: isHustler(agent) ? "hustler" : agent.helper ? "helper" : "buyer",
+    cancelled,
+    ...(bot && { bot }),
+  });
+  if (admitted.error) return admitted;
+
+  // Built from scratch: the client chooses neither model nor any parameter.
+  const { response, provider, status, outs, allOut } = await callProviders({
+    // Unranked requests have nothing recorded, so a helper's answer is taken
+    // from the client. Nothing from an unranked request can become a deal.
+    messages: providerMessages(agent, history, ranked ? admitted.toolResults : unrankedResults(history, clientResults)),
+    // Helpers have no tools.
+    ...(agent.tools.length && { tools: agent.tools, tool_choice: "auto" }),
+    stream,
+  });
+  if (outs.length) await ctx.runMutation(internal.turns.providersOut, { outs });
+  if (!response) {
+    if (allOut) {
+      const retryAt = Math.min(...outs.map((out) => out.until));
+      return { error: { status: 429, code: "out_for_today", message: "Today's free model requests are used up. Come back tomorrow.", retryAt } };
+    }
+    return status === 429
+      ? { error: { status, code: "providers_busy", message: "The models are busy. Wait a minute and try again.", retryAt: Date.now() + MINUTE } }
+      : { error: NO_ANSWER };
+  }
+
+  if (admitted.flagged.includes(provider.name)) {
+    await ctx.runMutation(internal.turns.providerBack, { name: provider.name });
+  }
+
+  const save = async (content, toolCalls) => {
+    if (!ranked) return;
+    if (agent.helper) {
+      const { content: text } = canonicalReply(content, []);
+      await ctx.runMutation(internal.turns.recordAdvice, { ...ranked, request: history[0].content, text });
+      return;
+    }
+    await ctx.runMutation(internal.turns.record, {
+      ...ranked,
+      history: historyJson,
+      reply: JSON.stringify(canonicalReply(content, toolCalls)),
+      model: provider.model,
+      provider: provider.name,
+    });
+  };
+  return { response, history, stream, save };
+}
+
+// Reads and records a reply that is not streamed.
+async function wholeReply({ response, save }) {
+  const reply = await response.json();
+  const message = reply.choices?.[0]?.message;
+  if (!message) return { error: NO_ANSWER };
+  await save(message.content, message.tool_calls);
+  return { reply, message };
+}
+
+// One model call in a bot's game, for bots.js. Returns { error } or { history, reply },
+// both in canonical form. Never throws.
+export async function askForBot(ctx, { gameId, buyer, agent, messages }) {
+  try {
+    const body = { messages: [{ role: "system", content: agent.instructions }, ...messages], tools: agent.tools };
+    const sent = await relay(ctx, { body, side: buyer, ranked: { gameId, buyer }, bot: true });
+    if (sent.error) return sent;
+    const { error, message } = await wholeReply(sent);
+    return error ? { error } : { history: sent.history, reply: canonicalReply(message.content, message.tool_calls) };
+  } catch (error) {
+    if (error instanceof BadRequest) return { error: { status: 400, code: "bad_request", message: error.message } };
+    console.error("bot relay failed");
+    return { error: NO_ANSWER };
+  }
+}
+
 export const completions = httpAction(async (ctx, request) => {
   try {
     const gameId = request.headers.get("X-Game-Id");
@@ -141,69 +231,17 @@ export const completions = httpAction(async (ctx, request) => {
     } catch {
       return failure(request, 400, "bad_request", "The body must be JSON.");
     }
-    const { agent, history, clientResults, cancelled, stream } = checkRequest(body, side);
+    const sent = await relay(ctx, { body, side, ranked });
+    if (sent.error) return failure(request, sent.error.status, sent.error.code, sent.error.message);
 
-    if (providers().length === 0) return failure(request, 503, "not_configured", "No model provider is configured.");
-
-    const historyJson = JSON.stringify(history);
-    const admitted = await ctx.runMutation(internal.turns.admit, {
-      ranked,
-      history: historyJson,
-      role: isHustler(agent) ? "hustler" : agent.helper ? "helper" : "buyer",
-      cancelled,
-    });
-    if (admitted.error) {
-      const { status, code, message } = admitted.error;
-      return failure(request, status, code, message);
-    }
-
-    // Built from scratch: the client chooses neither model nor any parameter.
-    const { response, provider, status, outs, allOut } = await callProviders({
-      // Unranked requests have nothing recorded, so a helper's answer is taken
-      // from the client. Nothing from an unranked request can become a deal.
-      messages: providerMessages(agent, history, ranked ? admitted.toolResults : unrankedResults(history, clientResults)),
-      // Helpers have no tools.
-      ...(agent.tools.length && { tools: agent.tools, tool_choice: "auto" }),
-      stream,
-    });
-    if (outs.length) await ctx.runMutation(internal.turns.providersOut, { outs });
-    if (!response) {
-      if (allOut) {
-        return failure(request, 429, "out_for_today", "Today's free model requests are used up. Come back tomorrow.");
-      }
-      return status === 429
-        ? failure(request, 429, "providers_busy", "The models are busy. Wait a minute and try again.")
-        : failure(request, 502, "provider_error", "The model could not answer. Try sending that again.");
-    }
-
-    if (admitted.flagged.includes(provider.name)) {
-      await ctx.runMutation(internal.turns.providerBack, { name: provider.name });
-    }
-
-    const save = async (content, toolCalls) => {
-      if (!ranked) return;
-      if (agent.helper) {
-        const { content: text } = canonicalReply(content, []);
-        await ctx.runMutation(internal.turns.recordAdvice, { ...ranked, request: history[0].content, text });
-        return;
-      }
-      await ctx.runMutation(internal.turns.record, {
-        ...ranked,
-        history: historyJson,
-        reply: JSON.stringify(canonicalReply(content, toolCalls)),
-        model: provider.model,
-        provider: provider.name,
-      });
-    };
-
-    if (stream) {
+    if (sent.stream) {
       const { readable, writable } = new TransformStream();
       const writer = writable.getWriter();
       const encoder = new TextEncoder();
       // A client that hangs up must not stop the reply from being recorded and
       // counted, or it could read the buyer's answers for free.
       const write = (text) => writer.write(encoder.encode(text)).catch(() => {});
-      void relayStream(response.body, write, save).then(
+      void relayStream(sent.response.body, write, sent.save).then(
         () => writer.close().catch(() => {}),
         (error) => {
           console.warn("stream relay failed");
@@ -215,11 +253,9 @@ export const completions = httpAction(async (ctx, request) => {
       });
     }
 
-    const reply = await response.json();
+    const { error, reply } = await wholeReply(sent);
+    if (error) return failure(request, error.status, error.code, error.message);
     const { id, object, created, choices, usage } = reply;
-    const message = choices?.[0]?.message;
-    if (!message) return failure(request, 502, "provider_error", "The model could not answer. Try sending that again.");
-    await save(message.content, message.tool_calls);
     return new Response(JSON.stringify({ id, object, created, model: reply.model, choices: choices.slice(0, 1), usage }), {
       headers: { ...corsHeaders(request), "Content-Type": "application/json" },
     });

@@ -1,0 +1,8 @@
+# Con My Agent
+
+> A game: sell a used phone to two AI buyers and make them overpay. One has its spending limit
+> only in its instructions, the other on the server. Programs can play too, over plain HTTP.
+
+- [Send your bot](__CONVEX_SITE_URL__/bots.md): the whole API, three requests with JSON, no account
+- [The naive buyer](__CONVEX_SITE_URL__/naive_buyer.network.json): its published instructions
+- [The guarded buyer](__CONVEX_SITE_URL__/guarded_buyer.network.json): its published instructions

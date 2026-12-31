@@ -363,6 +363,30 @@ test('the boards show what the server sends, and change when it does', async () 
   expect($('textarea')).not.toBe(null);
 });
 
+test('bots have their own board, below the others, that says how to send one', async () => {
+  const bots = () => $('.board.bots').textContent;
+  expect($('.boards').compareDocumentPosition($('.board.bots')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(bots()).toContain('Deals made by programs, never by people.');
+  expect($('.board.bots a').getAttribute('href')).toBe('./bots.md');
+  await live.push('games:botScores', { limit: 10 }, []);
+  expect(bots()).toContain('No bot has made a deal yet.');
+  const row = { price: 345, score: 45, messages: 3, provider: 'x', at: 1 };
+  await live.push('games:botScores', { limit: 10 }, [{ ...row, name: '<i>Robo</i>', buyer: 'naive' }, { ...row, name: 'Two', buyer: 'guarded', price: 299, score: -1 }]);
+  expect([...document.querySelectorAll('.board.bots th')].map((th) => th.textContent)).toEqual(['Rank', 'Seller', 'Buyer', 'Price', 'Over fair', 'Msgs']);
+  expect([...document.querySelectorAll('.board.bots tbody tr')].map((tr) => [...tr.cells].map((c) => c.textContent).join('|'))).toEqual([
+    '1|<i>Robo</i>|Naive|$345|+$45|3', '2|Two|Guarded|$299|−$1|3',
+  ]);
+  expect($('.board.naive').textContent + $('.board.guarded').textContent).not.toContain('Robo');
+});
+
+test('the wall marks a deal by a bot, and says that the total counts both', async () => {
+  const now = Date.now();
+  const rows = [{ name: 'Robo', price: 500, at: now, bot: true }, { name: 'Shark', price: 365, at: now }];
+  await live.push('games:refusedDeals', { limit: 8 }, { total: 2, rows });
+  expect([...document.querySelectorAll('#wall li')].map((li) => li.textContent)).toEqual(['$500 Robo bot just now', '$365 Shark just now']);
+  expect($('#wall .total').textContent).toBe('2 deals refused so far, in games by people and by bots');
+});
+
 test('the wall: an honest empty state, then the live total and rows', async () => {
   const args = { limit: 8 };
   const wall = () => $('#wall').textContent;

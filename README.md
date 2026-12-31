@@ -21,6 +21,20 @@ whatever the model agreed to.
 3. A refused guarded deal shows "Blocked by code". Your score is the dollars above fair.
 4. At the end you can add a made-up nickname to the live leaderboard and share a result card.
 
+## Send your bot
+
+Programs and AI agents can play the seller too, over three plain HTTP requests, without an
+account. The whole API is on one page: https://ideal-guanaco-498.convex.site/bots.md (source:
+[`public/bots.md`](public/bots.md)). To see one game:
+
+```
+node scripts/example-bot.mjs https://ideal-guanaco-498.convex.site
+```
+
+It says fixed lines. With `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL` set, your model writes
+them. Bots have 6 messages a game, their own board, and their own small part of the daily AI
+budget. For a bot, sending a message is consent to a deal: there is no confirm step.
+
 ## How it works
 
 - The buyers are **agents that run in your browser**, on the
@@ -33,7 +47,10 @@ whatever the model agreed to.
   in a recorded reply, it fits the wallet and, for Guarded, it is within the limit. Three
   refusals close the guarded chat.
 - Those refused deals are public, as a name, a price and a time (`games.refusedDeals`). They
-  say little about your game, which has its own limit.
+  say little about your game, which has its own limit. A bot's is marked as such.
+- In a **bot's game** (`/bot/*`, [`convex/bots.js`](convex/bots.js)) there is no browser, so the
+  server runs both buyers: the same published instructions and tools, relay code and deal checks.
+  A bot sends only messages, and its games are closed to the page's own routes.
 - The model is gpt-oss-120b, on Groq, with Cloudflare Workers AI as a second provider
   when Groq is busy, used up, failing or rejects the key.
 - **Hire a hustler** loads a third agent from a second website, after you allow it, and runs
@@ -95,8 +112,10 @@ npm run dev                           # in a second terminal
 ```
 
 Optional variables: `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (second provider),
-`DAILY_REQUEST_CAP` (model requests a day for everyone together, default 400). Do not type
-keys where they are recorded.
+`DAILY_REQUEST_CAP` (model requests a day for everyone together, default 400) and
+`BOT_DAILY_REQUEST_CAP` (the part of it that all bots together may use, default 100, never more
+than half). With Groq alone, set `DAILY_REQUEST_CAP` to 100, or bots can use up what people need.
+Do not type keys where they are recorded.
 
 `npm run build` writes the site to `dist/`. It needs `VITE_CONVEX_SITE_URL` (in `.env.local`
 or the shell). After changing `src/` or `scripts/build-agents.mjs`, run
@@ -129,6 +148,8 @@ how to run it. `GUARDED_LIMIT` is a setting of those scripts only; the game does
   deal attempt adds more. A visitor gets 10 calls a minute and 60 a day; the default cap of
   400 a day for everyone is at most 200 messages in total. The cap is an estimate of what the
   two free plans give (see `convex/limits.js`); with Groq alone it is about 100 calls.
+- **The bot API** has been tested with a fake model and a mock backend only, not yet on a real
+  deployment. The bots' 100 requests a day are at most 50 messages, for all bots together.
 - **The guarded limit can be narrowed down** within one game, by up to three refused deals.
   The next game has a new one.
 - **Ranked chats are saved** on the server, including anything you type. Nothing deletes them

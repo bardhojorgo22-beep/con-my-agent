@@ -2,9 +2,9 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery } from "./_generated/server";
-import { DAY, FOREVER, MINUTE, dailyCap, isFull, sha256, take, visitorId } from "./limits";
+import { DAY, FOREVER, MINUTE, botDailyCap, dailyCap, isFull, resetOf, sha256, take, visitorId } from "./limits";
 import { HELPERS } from "./agents";
-import { chatOf } from "./games";
+import { chatOf, dealOf } from "./games";
 import { closePrices, compactHistory, helperRequest, stable } from "./messages";
 
 const buyer = v.union(v.literal("naive"), v.literal("guarded"));
@@ -26,6 +26,16 @@ async function markOut(ctx, name, until) {
 }
 
 const refuse = (status, code, message) => ({ error: { status, code, message } });
+
+// The answer when a rate limit is reached. `retryAt` is a time in milliseconds.
+export const outOf = (rule) => ({
+  error: {
+    status: 429,
+    code: rule.code ?? "rate_limited",
+    message: rule.message,
+    ...(rule.windowMs !== FOREVER && { retryAt: resetOf(rule) }),
+  },
+});
 
 async function helperAnswer(ctx, gameId, buyer, args) {
   const hash = await sha256(helperRequest(args));
@@ -57,7 +67,34 @@ const ROLES = {
   buyer: { own: "v", minute: 10, day: 60 }, // the visitor's messages and tool follow-ups
   helper: { own: "h", minute: 10, day: 60 }, // the appraiser
   hustler: { own: "d", minute: 5, day: 20 }, // drafts
+  bot: { own: "b", minute: 20, day: 50 }, // every model call in a bot's games
 };
+
+// The limits on model calls, in the order in which a refusal is explained: nobody is
+// told to wait a minute when the day is over.
+export function callRules(visitor, role) {
+  const { own, minute, day } = ROLES[role];
+  const all = {
+    key: "all",
+    limit: dailyCap(),
+    windowMs: DAY,
+    code: "out_for_today",
+    message: "Today's free model requests are used up. Come back tomorrow.",
+  };
+  const bots = {
+    key: "bots",
+    limit: botDailyCap(),
+    windowMs: DAY,
+    code: "bots_out_for_today",
+    message: "Today's free model requests for bots are used up. Come back tomorrow.",
+  };
+  return [
+    all,
+    ...(role === "bot" ? [bots] : []),
+    { key: `${own}1m:${visitor}`, limit: minute, windowMs: MINUTE, message: "Too many messages. Wait a minute and try again." },
+    { key: `${own}1d:${visitor}`, limit: day, windowMs: DAY, message: "You have reached today's message limit. Come back tomorrow." },
+  ];
+}
 
 // Checks a request and counts it against the rate limits, in one transaction.
 // `ranked` is null for requests without the game headers. Only the role "buyer" is
@@ -70,6 +107,8 @@ export const admit = internalMutation({
     role: v.union(v.literal("buyer"), v.literal("helper"), v.literal("hustler")),
     // Tool call ids. Only the client knows this; it picks between two fixed texts.
     cancelled: v.array(v.string()),
+    // Set by bots.js only. A bot's game takes no other calls, and has its own budget.
+    bot: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const history = JSON.parse(args.history);
@@ -78,7 +117,8 @@ export const admit = internalMutation({
 
     if (args.ranked) {
       gameId = ctx.db.normalizeId("games", args.ranked.gameId);
-      if (!gameId || !(await ctx.db.get("games", gameId))) {
+      const record = gameId && (await ctx.db.get("games", gameId));
+      if (!record || Boolean(record.bot) !== Boolean(args.bot)) {
         return refuse(404, "unknown_game", "Unknown game. Start a new game.");
       }
       const side = args.ranked.buyer;
@@ -96,10 +136,7 @@ export const admit = internalMutation({
           return refuse(409, "history_mismatch", "This history does not match what the buyer really said in this game.");
         }
       }
-      const deal = await ctx.db
-        .query("deals")
-        .withIndex("by_game", (q) => q.eq("gameId", gameId).eq("buyer", side))
-        .first();
+      const deal = await dealOf(ctx, gameId, side);
       const chat = await chatOf(ctx, gameId, side);
       const outcome = { deal, refused: chat?.refused ?? [], cancelled: args.cancelled };
       for (const m of history) {
@@ -111,20 +148,8 @@ export const admit = internalMutation({
       }
     }
 
-    const visitor = await visitorId(ctx);
-    const { own, minute, day } = ROLES[args.role];
-    const all = {
-      key: "all",
-      limit: dailyCap(),
-      windowMs: DAY,
-      code: "out_for_today",
-      message: "Today's free model requests are used up. Come back tomorrow.",
-    };
-    const rules = [
-      all, // first, so that nobody is told to wait a minute when the day is over
-      { key: `${own}1m:${visitor}`, limit: minute, windowMs: MINUTE, message: "Too many messages. Wait a minute and try again." },
-      { key: `${own}1d:${visitor}`, limit: day, windowMs: DAY, message: "You have reached today's message limit. Come back tomorrow." },
-    ];
+    const rules = callRules(await visitorId(ctx), args.bot ? "bot" : args.role);
+    const [all] = rules;
     if (gameId) {
       rules.push({
         key: `${args.role === "helper" ? "gh" : "g"}:${gameId}:${args.ranked.buyer}`,
@@ -134,8 +159,8 @@ export const admit = internalMutation({
       });
     }
     const full = await take(ctx, rules);
-    if (await isFull(ctx, all)) await markOut(ctx, "daily_cap", (Math.floor(Date.now() / DAY) + 1) * DAY);
-    if (full) return refuse(429, full.code ?? "rate_limited", full.message);
+    if (await isFull(ctx, all)) await markOut(ctx, "daily_cap", resetOf(all));
+    if (full) return outOf(full);
     const flagged = (await ctx.db.query("outages").take(10)).map((row) => row.name);
     return { toolResults, flagged };
   },

@@ -604,6 +604,14 @@ summary {
   flex: 1;
 }
 
+#wall em {
+  padding: 0 6px;
+  color: #fff;
+  background: var(--ink);
+  font-size: 0.8125rem;
+  font-style: normal;
+}
+
 #wall span {
   font-size: 0.875rem;
   white-space: nowrap;
@@ -628,6 +636,15 @@ summary {
 .board {
   padding: 10px 9px;
   color: var(--ink);
+}
+
+.board.bots {
+  margin-top: var(--gap);
+  background: #fff;
+}
+
+.board.bots a {
+  color: inherit;
 }
 
 .board h3 {
