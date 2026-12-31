@@ -61,8 +61,11 @@ budget. For a bot, sending a message is consent to a deal: there is no confirm s
 
 ## Claim a name (optional, off by default)
 
-**This has not run against the real WorkOS yet**, nor on a Convex deployment. It is tested with
-the real WorkOS browser package against a fake WorkOS, and with a mock Convex backend.
+**Sign-in is off on the live game** and on at the preview, https://hearty-koala-234.convex.site.
+WorkOS keeps its free staging environment for testing, and a production one needs a payment card.
+On the preview, tokens from the real WorkOS were used to claim and release a name through the API,
+and the button opens the real sign-in page. The way back from that page to the game has been
+tested with a fake WorkOS only.
 
 With sign-in on, a player can sign in with [WorkOS AuthKit](https://workos.com/docs/authkit) to
 claim one leaderboard name. Nobody else can use it then, as a nickname or for a bot, and it

@@ -8,7 +8,7 @@
 - **Frontend:** Convex static hosting
 - **Convex deployment:** production, ideal-guanaco-498
 - **Components:** @convex-dev/static-hosting
-- **Partner stack:** convex, entire
+- **Partner stack:** convex, entire, workos (sign-in works on the preview only)
 - **Convex features:** schema, indexes, queries, mutations, HTTP actions, scheduled functions, static hosting
 - **Auth:** none
 - **AI models:** openai/gpt-oss-120b (Groq), @cf/openai/gpt-oss-120b (Cloudflare)
@@ -17,6 +17,7 @@
 
 ## Partner evidence
 
+- **WorkOS:** optional AuthKit sign-in to claim a leaderboard name, on at the preview https://hearty-koala-234.convex.site and off on the live app (`convex/auth.config.js`, `convex/claims.js`, `web/account.js`)
 - **Convex:** database, rate limits, the model relay, deals and static hosting (`convex/schema.js`, `convex/http.js`, `convex/convex.config.js`)
 - **Entire:** build tooling, records the coding sessions behind commits (`.entire/settings.json`)
 
@@ -73,3 +74,8 @@ real game is shown when the free replies run out (`convex/games.js`, `web/Haggle
 Opened the game to bots: a public HTTP API with its own budget and board, live on production
 after a flood test. Published the Entire recordings of the coding sessions (`convex/bots.js`,
 `public/bots.md`, `scripts/example-bot.mjs`, `test/bots.test.jsx`, `DEVLOG.md`).
+
+### 2026-12-31 - f9f0eae
+Added an optional WorkOS sign-in, only to claim a leaderboard name. Tested with the real WorkOS
+staging environment on the preview; off on the live app, because WorkOS production needs a card
+(`convex/claims.js`, `convex/auth.config.js`, `web/Claim.jsx`, `test/claims.test.jsx`, `DEVLOG.md`).

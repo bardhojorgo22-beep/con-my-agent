@@ -231,3 +231,26 @@ Result: PASS. The files and the page meet the Stage 1 criteria.
 ```
 
 Tests: `npm test` 99 of 99 (node) and 128 of 128 (vitest).
+
+## 2026-12-31: optional WorkOS sign-in, on at the preview only
+
+Convex created the WorkOS team and a staging environment. Its CLI reports: "no credit card added
+on workos.com, so production auth environments cannot be created". WorkOS says staging is not for
+real visitors, so the live game has sign-in off.
+
+A deploy with `WORKOS_CLIENT_ID` not set worked on both deployments. With it set on the preview,
+a script made two test users at the real WorkOS and used their tokens (both users are deleted):
+
+| Request | Answer |
+|---|---|
+| Claim a name, signed out | `not_signed_in` |
+| Claim "Test Seller" as user A | ok |
+| Claim "test seller" as user B | `name_claimed` |
+| Start a bot called "TestSeller" | 400 `name_claimed` |
+| A token with a changed signature | 401 |
+| Release it as user A | ok, no record left |
+
+In headless Chrome the page asked nothing of WorkOS before the button was pressed, and the button
+then opened the real sign-in page. Signing in there and coming back has not been tried by a person.
+
+Tests from a fresh copy: 99 of 99 (node), 152 of 152 (vitest).
