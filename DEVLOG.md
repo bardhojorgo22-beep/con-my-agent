@@ -254,3 +254,15 @@ In headless Chrome the page asked nothing of WorkOS before the button was presse
 then opened the real sign-in page. Signing in there and coming back has not been tried by a person.
 
 Tests from a fresh copy: 99 of 99 (node), 152 of 152 (vitest).
+
+## 2026-12-31: freeze check from a fresh GitHub clone
+
+The first run failed 3 of 152 vitest tests. They sold to guarded at $310 while the test run's
+random limit can be as low as $305.42, so about 1 run in 8 failed. The game was right. They now
+use $305, and both test files that draw a limit also pass with the lowest and the highest one
+(184 of 184). Then all tests again: 99 of 99 (node), 152 of 152 (vitest). `npm audit --omit=dev`:
+0 vulnerabilities.
+
+On the live game: the official checker says `Result: PASS`, and a phone-sized headless Chrome
+played a game with the real model. "The AI said yes to $350. The code said no." came about 7
+seconds after the first tap. No page errors.

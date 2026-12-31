@@ -577,10 +577,10 @@ describe("the wall of refused deals", () => {
     await agree(first, guarded, 900);
     await close(first, "guarded", 900);
     const second = await start();
-    script.push(completion(closeCall(444.5)), completion(closeCall(310, "call_2")));
+    script.push(completion(closeCall(444.5)), completion(closeCall(305, "call_2")));
     for (const text of ["a", "b"]) await post(request(guarded, user(text)), { game: second, buyer: "guarded" });
     await close(second, "guarded", 444.5);
-    expect((await close(second, "guarded", 310)).ok).toBe(true); // a later deal changes nothing
+    expect((await close(second, "guarded", 305)).ok).toBe(true); // a later deal changes nothing
 
     const wall = await refusedDeals();
     expect(wall).toEqual({
@@ -733,10 +733,10 @@ describe("games on the visitor's own key", () => {
 
   test("trying prices this way ends ranking, so it cannot be used to find a ranked game's limit", async () => {
     const game = await start();
-    script.push(completion(closeCall(900)), completion(closeCall(310, "call_2")));
+    script.push(completion(closeCall(900)), completion(closeCall(305, "call_2")));
     for (const text of ["a", "b"]) await post(request(guarded, user(text)), { game, buyer: "guarded" });
     await deal(game, "guarded", 340);
-    for (const price of [900, 310]) expect((await close(game, "guarded", price)).code).toBe("unranked");
+    for (const price of [900, 305]) expect((await close(game, "guarded", price)).code).toBe("unranked");
     expect(await t.query(api.games.topScores, { buyer: "guarded" })).toEqual([]);
     expect((await refusedDeals()).total).toBe(0);
   });
@@ -753,8 +753,8 @@ describe("nicknames", () => {
 
   test("set once, on every entry of that game, by the browser with the secret", async () => {
     const game = await played();
-    await agree(game, guarded, 310);
-    await close(game, "guarded", 310);
+    await agree(game, guarded, 305);
+    await close(game, "guarded", 305);
     const other = await played();
     expect(await board("naive")).toEqual(["Anonymous", "Anonymous"]);
 
@@ -773,8 +773,8 @@ describe("nicknames", () => {
   test("a later deal of a named game carries the name", async () => {
     const game = await played();
     await nickname(game, "Shark");
-    await agree(game, guarded, 310);
-    await close(game, "guarded", 310);
+    await agree(game, guarded, 305);
+    await close(game, "guarded", 305);
     expect(await board("guarded")).toEqual(["Shark"]);
   });
 
