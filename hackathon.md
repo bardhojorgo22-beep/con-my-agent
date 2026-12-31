@@ -56,3 +56,9 @@ Security Policy and CORS for the agent files. Tested with `convex-test` only at 
 Put the game online on the development deployment with live leaderboards, nicknames and a
 share card. The organisers' conformance check first failed on its real-model step; after a
 fix to `web/game.js` it passes with a real model (`DEVLOG.md`, `web/Board.jsx`, `web/share.js`).
+
+### 2026-12-31 - working tree
+Added the hustler from a second origin (site not published yet), own-key games, con replays
+and a test for each spec section 6 check. Fixed a caching bug that broke the page for
+returning visitors (`second-site/`, `public/hustler.js`, `scripts/build-agents.mjs`,
+`test/spec-section6.test.mjs`, `DEVLOG.md`).

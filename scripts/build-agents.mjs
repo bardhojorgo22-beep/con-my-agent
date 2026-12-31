@@ -11,7 +11,8 @@
 //
 // The guarded buyer's limit is not an input of this script and must never be one.
 
-import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { schemaFor } from '../vendor/nsdeploy-runtime/runner.js';
@@ -201,6 +202,29 @@ export function buildDist({ outDir, siteUrl, model = DEFAULT_MODEL, secondSite =
       .replaceAll(SECOND_SITE, secondSite);
     writeFileSync(path, text);
   }
+}
+
+// Moves the scripts of a finished buildDist() into a folder named after their
+// content, and points the manifest there. Convex hosting lets browsers keep scripts
+// for hours, so under fixed names a returning visitor would mix old and new files.
+// The page finds the folder through the manifest, which is always checked for changes.
+export function versionScripts(outDir) {
+  const scripts = readdirSync(publicDir).filter((name) => name.endsWith('.js'));
+  const runtime = readdirSync(join(outDir, 'runtime'), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort();
+  const hash = createHash('sha256');
+  for (const path of [...scripts.map((name) => join(outDir, name)), ...runtime]) hash.update(readFileSync(path)).update('\0');
+  const folder = `v-${hash.digest('hex').slice(0, 12)}`;
+
+  mkdirSync(join(outDir, folder));
+  for (const name of [...scripts, 'runtime']) renameSync(join(outDir, name), join(outDir, folder, name));
+  const path = join(outDir, 'agent-manifest.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  manifest.actions.module = `./${folder}/site-actions.js`;
+  writeFileSync(path, toText(manifest));
+  return folder;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

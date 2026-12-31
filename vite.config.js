@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
-import { buildDist } from './scripts/build-agents.mjs';
+import { buildDist, versionScripts } from './scripts/build-agents.mjs';
 import { contentSecurityPolicy } from './scripts/deploy-csp.mjs';
 import { functionsUrl } from './web/game.js';
 
@@ -39,7 +39,10 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
         configResolved: (config) => {
           outDir = resolve(config.root, config.build.outDir);
         },
-        writeBundle: () => agentFiles(outDir),
+        writeBundle: () => {
+          agentFiles(outDir);
+          versionScripts(outDir);
+        },
         // The hosted page also gets this as a header. The tag covers other hosts.
         transformIndexHtml: () => [
           {

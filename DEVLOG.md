@@ -128,3 +128,28 @@ The guarded limit was replaced with a new random one, because the notes above na
 Tests: `npm test` 72 of 72 (node) and 63 of 63 (vitest).
 
 Known problem: after a refusal the guarded buyer sometimes asks to close at the same price again.
+
+## 2026-12-31: hustler, own key, spec tests, and a caching bug
+
+Merged and put on the development deployment: "Hire a hustler" (an agent from a second
+origin), "Use your own key", `scripts/replay.mjs` and one test per bullet of spec section 6.
+
+Bug found by hand in Chrome, missed by every test: "Hire a hustler" failed at once with
+`The requested module './buyers.js' does not provide an export named 'ownKey'`. The host sends
+scripts with `Cache-Control: public, max-age=14400`, so the browser mixed an old `buyers.js`
+with the new `hustler.js`. Every update would have done this to returning visitors. The build
+now puts the scripts in a folder named after their content, and the page finds it through the
+manifest. A test covers it.
+
+Checked by hand afterwards: the hustler asks before any contact, and after "No" no request to
+the second origin was made. In one game naive paid $350 and guarded's deal was refused;
+guarded then offered a lower price instead of repeating the refused one.
+
+Not checked: a real draft (the second site is not published) and an own-key game with a real key.
+
+```
+$ node conformance/check_site.mjs https://hearty-koala-234.convex.site/
+Result: PASS. The files and the page meet the Stage 1 criteria.
+```
+
+Tests: `npm test` 94 of 94 (node) and 74 of 74 (vitest).

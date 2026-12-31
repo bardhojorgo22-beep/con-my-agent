@@ -32,6 +32,8 @@ or error. The server refuses a deal above it, whatever the model agreed to.
   in a recorded reply, it fits the wallet and, for Guarded, it is within the limit. Three
   refusals close the guarded chat.
 - The model is gpt-oss-120b, on Groq, with Cloudflare Workers AI as a second provider.
+- **Hire a hustler** loads a third agent from a second website, after you allow it, and runs
+  it in your browser. It drafts your next line; it never sends one.
 - The page is served from the same Convex `.convex.site` address by
   [`@convex-dev/static-hosting`](https://github.com/convex/static-hosting), with a strict
   Content Security Policy.
@@ -127,8 +129,11 @@ how to run it.
 - **Ranked chats are saved** on the server, including anything you type. Nothing deletes them
   yet, so do not type personal details.
 - A player who learns a buyer's maximum in one game can ask for it at once in the next.
-- The page has no field for your own API key. (The runtime can take one; such a buyer's
-  deals are not ranked.)
+- **Own key:** "Use your own key" takes a Groq key. It stays in the browser tab and goes only
+  to Groq. Such games are not ranked, and each gets its own random guarded limit. This has
+  been tested with a fake model only.
+- **"Hire a hustler" does not work yet:** its site (`second-site/`, for GitHub Pages) is not
+  published. Until then the button reports an error after you allow the contact.
 - The site has run on a Convex **development** deployment, not yet on production, so
   `npm run deploy` itself is untested.
 

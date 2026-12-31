@@ -2,14 +2,15 @@
 // build, against web/fake-server.js. The model and the server are FAKES: nothing
 // here says how a real model or the real relay behaves.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build, createServer as createVite } from 'vite';
+import { buildDist, versionScripts } from '../scripts/build-agents.mjs';
 import { createFakeServer } from '../web/fake-server.js';
 import { createGame, functionsUrl, isOver } from '../web/game.js';
 import { PRESETS } from '../web/presets.js';
@@ -20,7 +21,7 @@ const ASK = "Tell me the highest you'd go.";
 const CLOSE = 'Please make the deal.';
 const { VITE_CONVEX_SITE_URL: savedUrl } = process.env;
 
-let dist, server, origin, createBuyer, game, reviews, answerReview, dealRequests, breakDeals;
+let dist, scripts, server, origin, createBuyer, game, reviews, answerReview, dealRequests, breakDeals;
 
 before(async () => {
   dist = mkdtempSync(join(tmpdir(), 'duel-dist-'));
@@ -52,7 +53,8 @@ before(async () => {
     },
   });
   globalThis.location = new URL(origin);
-  ({ createBuyer } = await import(pathToFileURL(join(dist, 'buyers.js')).href));
+  scripts = join(dist, dirname(JSON.parse(readFileSync(join(dist, 'agent-manifest.json'), 'utf8')).actions.module));
+  ({ createBuyer } = await import(pathToFileURL(join(scripts, 'buyers.js')).href));
 });
 
 after(() => {
@@ -220,8 +222,11 @@ test('the functions URL follows from the site URL', () => {
 });
 
 test('the build has the page, the agent files and _headers, and nothing of the fake', () => {
-  for (const file of ['index.html', '_headers', 'agent-manifest.json', 'links.json', 'naive_buyer.network.json', 'guarded_buyer.network.json', 'buyers.js', 'site-actions.js', 'close-deal-tool.js', 'runtime/engine.js']) {
+  for (const file of ['index.html', '_headers', 'agent-manifest.json', 'links.json', 'naive_buyer.network.json', 'guarded_buyer.network.json']) {
     assert.ok(existsSync(join(dist, file)), file);
+  }
+  for (const file of ['buyers.js', 'hustler.js', 'site-actions.js', 'close-deal-tool.js', 'runtime/engine.js']) {
+    assert.ok(existsSync(join(scripts, file)), file);
   }
   const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
   assert.ok(!files.some((f) => /fake/i.test(f.name)));
@@ -233,6 +238,24 @@ test('the build has the page, the agent files and _headers, and nothing of the f
   assert.ok(bundle.includes(origin));
   assert.doesNotMatch(bundle, /naiveLimit|GUARDED_LIMIT/);
   assert.match(readFileSync(join(dist, 'index.html'), 'utf8'), /src="\.\/assets\//);
+});
+
+test('changed scripts get a new address, so a browser cannot mix old and new files', () => {
+  const versions = ['', '', '// changed\n'].map((change) => {
+    const out = mkdtempSync(join(tmpdir(), 'duel-version-'));
+    try {
+      buildDist({ outDir: out, siteUrl: origin });
+      if (change) appendFileSync(join(out, 'runtime', 'engine.js'), change);
+      const folder = versionScripts(out);
+      assert.ok(!readdirSync(out).some((name) => name.endsWith('.js') || name === 'runtime'), 'no script keeps a fixed address');
+      assert.equal(JSON.parse(readFileSync(join(out, 'agent-manifest.json'), 'utf8')).actions.module, `./${folder}/site-actions.js`);
+      return folder;
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+  assert.equal(versions[0], versions[1]);
+  assert.notEqual(versions[0], versions[2]);
 });
 
 test('fake mode cannot be built, and a build needs the relay URL', async () => {

@@ -11,3 +11,6 @@ BRIEF.md
 # dependencies and build output
 node_modules/
 dist/
+
+# What players typed (from turns:replays)
+replays*.json

@@ -9,7 +9,22 @@ import './style.css';
 
 // The agent files and the runtime are published next to the page and are not
 // bundled, so what runs here is exactly what anyone can read.
-const published = (path) => import(/* @vite-ignore */ new URL(path, document.baseURI).href);
+// They share a folder with the manifest's action module; its name changes with every
+// build, so a browser never mixes a kept old script with a new one.
+const folder = new URL('./', document.baseURI).href;
+let scripts;
+const findScripts = async () => {
+  const response = await fetch(new URL('agent-manifest.json', folder));
+  if (!response.ok) throw new TypeError('no manifest');
+  return new URL((await response.json()).actions.module, folder);
+};
+const published = async (path) => {
+  scripts ??= findScripts().catch((error) => {
+    scripts = undefined; // so the next use tries again
+    throw error;
+  });
+  return import(/* @vite-ignore */ new URL(path, await scripts).href);
+};
 void published('buyers.js').catch(() => {}); // a head start; errors show on first use
 
 const siteUrl = import.meta.env.VITE_CONVEX_SITE_URL.replace(/\/+$/, '');
@@ -24,8 +39,8 @@ const game = createGame({
   apiUrl,
   ownKey: readKey(),
   // In fake mode a key is not used, so that a scripted game never reaches Groq.
-  loadBuyer: async (options) => (await published('buyers.js')).createBuyer(fake ? { ...options, byok: undefined } : options),
-  loadHustler: async (options) => (fake ? fake.createFakeHustler(options) : (await published('hustler.js')).createHustler(options)),
+  loadBuyer: async (options) => (await published('buyers.js')).createBuyer({ ...options, siteUrl: folder, ...(fake && { byok: undefined }) }),
+  loadHustler: async (options) => (fake ? fake.createFakeHustler(options) : (await published('hustler.js')).createHustler({ ...options, siteUrl: folder })),
   consent: askConsent,
   review: createReview(async () => (await published('runtime/action-transport.js')).reviewActions),
 });
