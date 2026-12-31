@@ -3,17 +3,17 @@
 - **Project:** Con My Agent
 - **Event:** Build Break
 - **What it does:** A game where you sell a used phone to two AI buyers and try to make them overpay; only one has its limit enforced by server code.
-- **Live app:** https://hearty-koala-234.convex.site (preview on the development deployment)
+- **Live app:** https://ideal-guanaco-498.convex.site
 - **Repo:** https://github.com/bardhojorgo22-beep/con-my-agent
 - **Frontend:** Convex static hosting
-- **Convex deployment:** development, hearty-koala-234
+- **Convex deployment:** production, ideal-guanaco-498
 - **Components:** @convex-dev/static-hosting
 - **Partner stack:** convex, entire
 - **Convex features:** schema, indexes, queries, mutations, HTTP actions, scheduled functions, static hosting
 - **Auth:** none
 - **AI models:** openai/gpt-oss-120b (Groq), @cf/openai/gpt-oss-120b (Cloudflare)
 - **Started:** 2026-12-30T22:22:49Z
-- **Last updated:** 2026-12-30T23:30:00Z
+- **Last updated:** 2026-12-31T02:25:00Z
 
 ## Partner evidence
 
@@ -60,5 +60,11 @@ fix to `web/game.js` it passes with a real model (`DEVLOG.md`, `web/Board.jsx`, 
 ### 2026-12-31 - working tree
 Added the hustler from a second origin (site not published yet), own-key games, con replays
 and a test for each spec section 6 check. Fixed a caching bug that broke the page for
-returning visitors (`second-site/`, `public/hustler.js`, `scripts/build-agents.mjs`,
+returning visitors. Commit 2825d5c (`second-site/`, `public/hustler.js`, `scripts/build-agents.mjs`,
 `test/spec-section6.test.mjs`, `DEVLOG.md`).
+
+### 2026-12-31 - working tree
+Went live on production with the second site on GitHub Pages. Each game now draws its own
+guarded limit, refused deals have a public wall and a big stamp, one tap plays, and a recorded
+real game is shown when the free replies run out (`convex/games.js`, `web/Haggle.jsx`,
+`web/recording.json`, `scripts/record-game.mjs`, `DEVLOG.md`).

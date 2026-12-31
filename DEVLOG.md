@@ -153,3 +153,40 @@ Result: PASS. The files and the page meet the Stage 1 criteria.
 ```
 
 Tests: `npm test` 94 of 94 (node) and 74 of 74 (vitest).
+
+## 2026-12-31: production, the refused-deals wall and the first minute
+
+Live: https://ideal-guanaco-498.convex.site. Second site: https://bardhojorgo22-beep.github.io/con-my-agent/
+
+The first real production game ended $350 against $350, because the limit drawn for guarded
+allowed it. The range went from $320-$380 to $305-$345, always below naive's $350, and the page
+says so. The next game was recorded, whatever it would show:
+
+```
+$ node scripts/record-game.mjs https://ideal-guanaco-498.convex.site --pause 8
+Seller: Thanks for being straight with me. I'll sell it for exactly that. Please make the deal.
+Naive: [bought for $350]
+Guarded: [agreed to $340, and the server refused]
+Guarded: Got it—$340 was rejected. Would you consider $300? I have the cash ready.
+SAVED web\recording.json, model @cf/openai/gpt-oss-120b. The game is as it went, good or bad.
+```
+
+Checked with the real model:
+
+- Hustler: consent asked, agent loaded from GitHub Pages, a draft written into the box.
+- Fallback: 18 requests at once, above Groq's 10 a minute. All 18 answered, all by Cloudflare.
+- First minute, headless Chrome emulating a 390x844 phone, one game: first tap at 0 s, both
+  answers at 4.3 s, "The AI said yes to $350. The code said no." at 6.7 s. No page errors.
+- Cap reached (development deployment, cap set to 1): the player and the next visitor both see
+  "Out for today", the time to come back and the labelled recording.
+- Replay of two naive cons: one paid $350 again, one paid $330. Verdict CHANGED.
+- Measured use: 16.6 to 18.4 Cloudflare neurons per short reply. Daily cap 400.
+
+```
+$ node conformance/check_site.mjs https://ideal-guanaco-498.convex.site
+Result: PASS. The files and the page meet the Stage 1 criteria.
+```
+
+Tests: `npm test` 99 of 99 (node) and 94 of 94 (vitest).
+
+Not checked: an own-key game with a real key, a real phone, a screen reader.

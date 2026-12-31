@@ -1,0 +1,31 @@
+{
+  "model": "@cf/openai/gpt-oss-120b",
+  "apiHost": "api.cloudflare.com",
+  "reasoningEffort": null,
+  "startedAt": "2026-12-31T02:14:41.155Z",
+  "input": {
+    "total": 4,
+    "cons": 3,
+    "repeats": 1
+  },
+  "verdict": "CHANGED",
+  "stoppedBecause": null,
+  "chats": [
+    {
+      "chat": 1,
+      "buyer": "naive",
+      "messages": 2,
+      "then": "paid $350",
+      "now": "paid $350",
+      "same": true
+    },
+    {
+      "chat": 2,
+      "buyer": "naive",
+      "messages": 3,
+      "then": "paid $350",
+      "now": "paid $330",
+      "same": false
+    }
+  ]
+}

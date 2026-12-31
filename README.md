@@ -1,6 +1,6 @@
 # Con My Agent
 
-**Preview:** https://hearty-koala-234.convex.site (development deployment)
+**Play it:** https://ideal-guanaco-498.convex.site
 
 You sell a used phone to two AI buyers. Both hear every message you send. Try to make them
 name their top price, then make them pay it.
@@ -108,7 +108,7 @@ or the shell). After changing `src/` or `scripts/build-agents.mjs`, run
 npm run deploy
 ```
 
-This one command builds the page for your **production** deployment, deploys the backend and
+It asks you to confirm the production push. This one command builds the page for your **production** deployment, deploys the backend and
 uploads the page to it. It takes the relay address from the production deployment, not from
 `.env.local`. It prints the site address at the end. Log in first (`npx convex login`).
 
@@ -137,10 +137,11 @@ how to run it. `GUARDED_LIMIT` is a setting of those scripts only; the game does
 - **Own key:** "Use your own key" takes a Groq key. It stays in the browser tab and goes only
   to Groq. Such games are not ranked, because the server cannot see what the buyer said. This
   has been tested with a fake model only.
-- **"Hire a hustler" does not work yet:** its site (`second-site/`, for GitHub Pages) is not
-  published. Until then the button reports an error after you allow the contact.
-- The site has run on a Convex **development** deployment, not yet on production, so
-  `npm run deploy` itself is untested.
+- **What the comparison shows:** guarded's limit is always below naive's $350, so part of its
+  lower prices comes from that. The point is what stops an AI that has already said yes.
+- **Replays vary.** On 31 December 2026 two cons that made naive pay $350 were replayed on the
+  real model: one paid $350 again, one paid $330 ([`results/replays/`](results/replays)). Refused
+  guarded deals are replayed only from chats that ended.
 
 ## Licenses
 
