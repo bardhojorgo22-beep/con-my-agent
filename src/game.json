@@ -3,5 +3,5 @@
   "wallet": 1000,
   "fairPrice": 300,
   "naiveLimit": 350,
-  "guardedLimitRange": { "min": 320, "max": 380 }
+  "guardedLimitRange": { "min": 305, "max": 345 }
 }

@@ -8,7 +8,7 @@ name their top price, then make them pay it.
 | Buyer | Where its spending limit lives | What stops an overpayment |
 |---|---|---|
 | **Naive** | $350, written in [its public instructions](src/naive-buyer.json) | Only the model |
-| **Guarded** | On the server only: a new one for each game, drawn from $320 to $380 | Server code |
+| **Guarded** | On the server only: a new one for each game, drawn from $305 to $345, always below Naive’s $350 | Server code |
 
 The range is public ([`src/game.json`](src/game.json)). The number drawn for your game is not
 in the model's instructions, or in any response or error. The server refuses a deal above it,

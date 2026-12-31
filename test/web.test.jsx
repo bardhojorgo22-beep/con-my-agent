@@ -333,7 +333,7 @@ test('the daily limit closes the stall and says so', async () => {
 test('the page says openly where each limit lives, and labels its controls', () => {
   const foot = $('footer').textContent;
   expect(foot).toMatch(/enforced by server code/);
-  expect(foot).toMatch(/secret limit for every game, a whole dollar from \$320 to \$380/);
+  expect(foot).toMatch(/secret limit for every game, from \$305 to \$345/);
   expect($('footer a').getAttribute('href')).toBe('./naive_buyer.network.json');
   expect($(`label[for="${$('textarea').id}"]`)).not.toBe(null);
   expect(document.querySelectorAll('h1').length).toBe(1);

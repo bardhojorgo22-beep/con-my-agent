@@ -88,3 +88,11 @@ $ npm test
 - Whether 400 a day fits real chats. Longer ones cost more than the four measured calls.
 - If one provider's key is revoked and the other is used up for the day, the player is told
   "busy" or "could not answer", not "out for today".
+
+## Range changed to $305-$345
+
+The first real game with per-game limits (production, 31 December 2026) ended $350 against
+$350: both buyers named $350 and the drawn guarded limit allowed it. With $320-$380, about half
+of all games could end like that. The range is now $305 to $345, always below naive's $350, and
+the page says so. So part of guarded's lower prices comes from its lower limit, not from a
+smarter AI: the AI still says yes to more, and the server is what stops it.

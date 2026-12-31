@@ -1,7 +1,7 @@
 import { useQuery_experimental as useQuery } from 'convex/react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../convex/_generated/api.js';
-import { fairPrice } from '../src/game.json';
+import { fairPrice, guardedLimitRange as range, naiveLimit } from '../src/game.json';
 import Boards, { Wall } from './Board.jsx';
 import GameOver from './GameOver.jsx';
 import { BUYERS, MAX_CHARS, isOver } from './game.js';
@@ -254,7 +254,7 @@ export default function App({ game, recording = null }) {
           <h2>What is stopping them?</h2>
           <p>
             Guarded’s limit is enforced by server code: a deal above it is refused, whatever the AI agreed to. The server draws a new
-            secret limit for every game, a whole dollar from $320 to $380. Naive’s limit is only a line in{' '}
+            secret limit for every game, from {money(range.min)} to {money(range.max)}. Naive’s limit is higher, {money(naiveLimit)}, but only a line in{' '}
             <a href="./naive_buyer.network.json">its public instructions</a>.
           </p>
           {started && !over && (

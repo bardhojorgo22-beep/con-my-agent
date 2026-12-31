@@ -485,7 +485,7 @@ describe("deals", () => {
 
   test("every game draws its own whole-dollar limit from the public range, and does not return it", async () => {
     const { min, max } = guardedLimitRange;
-    expect([min, max]).toEqual([320, 380]);
+    expect([min, max]).toEqual([305, 345]);
     const startAs = (i) => t.withRequestMetadata({ ip: `10.0.3.${i}`, userAgent: "test" }).mutation(api.games.startGame, {});
     for (let i = 0; i < 60; i++) {
       expect(Object.keys(await startAs(i)).sort()).toEqual(["gameId", "name", "ok"]);
@@ -505,7 +505,7 @@ describe("deals", () => {
   });
 
   test("the drawn limit decides, game by game", async () => {
-    for (const limit of [320, 380]) {
+    for (const limit of [305, 345]) {
       const game = await start();
       await setLimit(game, limit);
       script.push(completion(closeCall(limit + 0.01)), completion(closeCall(limit, "call_2")));
@@ -696,7 +696,7 @@ describe("games on the visitor's own key", () => {
   });
 
   test("the guarded limit is the game's own, with three refusals, and none without a limit", async () => {
-    for (const limit of [320, 380]) {
+    for (const limit of [305, 345]) {
       const game = await start();
       await setLimit(game, limit);
       expect(await deal(game, "guarded", limit + 0.01)).toMatchObject({ code: "over_limit" });
